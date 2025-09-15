@@ -279,6 +279,7 @@ pub fn draw_to_bitmap_data<'gc>(
             commands,
             StageQuality::High,
             dirty_region,
+            vec![],
         );
 
         if let Some(sync_handle) = image {
