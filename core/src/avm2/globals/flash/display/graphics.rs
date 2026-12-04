@@ -18,6 +18,7 @@ use crate::avm2::{ArrayStorage, Avm2StrRepresentable, Error};
 use crate::avm2_stub_method;
 use crate::display_object::TDisplayObject;
 use crate::drawing::Drawing;
+use crate::ecma_conversions::f64_to_wrapping_i32;
 use crate::string::{AvmString, WStr};
 use either::Either;
 use ruffle_macros::Avm2Enum;
@@ -370,6 +371,12 @@ fn scale_mode_to_allow_scale_bits<'gc>(scale_mode: &WStr) -> Result<(bool, bool)
     }
 }
 
+fn thickness_to_twips(thickness: f64) -> Twips {
+    // The conversion to an integer comes before the limits, so large values wrap around first.
+    let thickness = f64_to_wrapping_i32(thickness.round_ties_even());
+    Twips::from_pixels_i32(thickness.clamp(0, 255))
+}
+
 /// Implements `Graphics.lineStyle`.
 pub fn line_style<'gc>(
     activation: &mut Activation<'_, 'gc>,
@@ -394,7 +401,7 @@ pub fn line_style<'gc>(
             let joints = args.try_get_string(6);
             let miter_limit = args.get_f64(7);
 
-            let width = Twips::from_pixels(thickness.clamp(0.0, 255.0));
+            let width = thickness_to_twips(thickness);
             let color = color_from_args(color, alpha);
             let join_style = joints_to_join_style(joints, miter_limit);
             let (allow_scale_x, allow_scale_y) = scale_mode_to_allow_scale_bits(&scale_mode)?;
@@ -1574,7 +1581,7 @@ fn handle_igraphics_data<'gc>(
                 .get_slot(graphics_stroke_slots::_SCALE_MODE)
                 .coerce_to_string(activation)?;
 
-            let width = Twips::from_pixels(thickness.clamp(0.0, 255.0));
+            let width = thickness_to_twips(thickness);
             let join_style = joints_to_join_style(joints, miter_limit);
             let (allow_scale_x, allow_scale_y) = scale_mode_to_allow_scale_bits(&scale_mode)?;
 
