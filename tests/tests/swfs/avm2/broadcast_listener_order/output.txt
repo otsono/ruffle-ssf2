@@ -1,0 +1,32 @@
+frame 1: abcde
+remove c
+frame 2: abde
+frame 3: abde
+add c again
+frame 4: abde
+frame 5: abdec
+remove b and add it again
+frame 6: abdec
+frame 7: adecb
+add a second listener to d
+frame 8: adDecb
+frame 9: adDecb
+remove the first listener of d
+frame 10: aDecb
+frame 11: aDecb
+add it again
+frame 12: aDdecb
+frame 13: aDdecb
+replace the listener of e
+frame 14: aDdEcb
+frame 15: aDdcbE
+replace the listener of a with one for the capture phase
+frame 16: DdcbE
+frame 17: DdcbE
+add one that is not for the capture phase
+frame 18: DdcbEa
+frame 19: DdcbEa
+remove everything
+frame 20: 
+frame 21: 
+done

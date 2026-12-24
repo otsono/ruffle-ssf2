@@ -408,6 +408,20 @@ impl<'gc> Avm2<'gc> {
         bucket.push(object.downgrade());
     }
 
+    /// Remove an object from the broadcast list, once it has no event handlers
+    /// left for that event.
+    ///
+    /// If it gets another one, it's added to the end of the list.
+    pub fn unregister_broadcast_listener(
+        context: &mut UpdateContext<'gc>,
+        object: Object<'gc>,
+        event_name: AvmString<'gc>,
+    ) {
+        if let Some(bucket) = context.avm2.broadcast_list.get_mut(&event_name) {
+            bucket.retain(|entry| !std::ptr::eq(entry.as_ptr(), object.as_ptr()));
+        }
+    }
+
     /// Applies pending worker state changes and dispatches their
     /// `workerState` events. Workers queued by those event handlers are left
     /// for the next call.
@@ -439,23 +453,17 @@ impl<'gc> Avm2<'gc> {
             return;
         }
 
-        let el_length = context
+        // Objects that are added or removed by an event handler don't change
+        // which objects this event is dispatched to.
+        let objects = context
             .avm2
             .broadcast_list
-            .entry(event_name)
-            .or_default()
-            .len();
+            .get(&event_name)
+            .cloned()
+            .unwrap_or_default();
 
-        for i in 0..el_length {
-            let object = context
-                .avm2
-                .broadcast_list
-                .get(&event_name)
-                .unwrap()
-                .get(i)
-                .copied();
-
-            if let Some(object) = object.and_then(|obj| obj.upgrade(context.gc()))
+        for object in objects {
+            if let Some(object) = object.upgrade(context.gc())
                 && object.is_of_type(on_type.inner_class_definition())
             {
                 let mut activation = Activation::from_nothing(context);

@@ -63,10 +63,17 @@ pub fn remove_event_listener<'gc>(
     let listener = args.get_function(activation, 1, "listener")?;
     let use_capture = args.get_bool(2);
 
-    dispatch_list
-        .as_dispatch_mut(activation.gc())
-        .expect("Internal properties should have what I put in them")
-        .remove_event_listener(event_type, listener, use_capture);
+    let has_listeners = {
+        let mut dispatch_list = dispatch_list
+            .as_dispatch_mut(activation.gc())
+            .expect("Internal properties should have what I put in them");
+        dispatch_list.remove_event_listener(event_type, listener, use_capture);
+        dispatch_list.has_event_listener(event_type)
+    };
+
+    if !has_listeners {
+        Avm2::unregister_broadcast_listener(activation.context, this, event_type);
+    }
 
     Ok(Value::Undefined)
 }
