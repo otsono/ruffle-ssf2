@@ -55,8 +55,13 @@ pub struct Config {
     /// The part of the address after the host: the application's name.
     pub app: String,
     pub swf_url: String,
+    /// The page the movie is on, or empty if it is on none.
     pub page_url: String,
     pub flash_version: String,
+    /// The version of AMF that commands are sent in, 0 or 3.
+    pub object_encoding: u8,
+    /// The other arguments given to `NetConnection.connect`, in AMF0.
+    pub arguments: Vec<u8>,
     /// The addresses this end can be reached at directly, told to the
     /// server so it can pass them to peers.
     pub local_addresses: Vec<SocketAddr>,
@@ -64,14 +69,18 @@ pub struct Config {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// The server accepted the connection; `info` is what it answered.
+    /// The server accepted the connection; `info` is the object it answered
+    /// with, if any.
     Connected {
-        info: Value,
+        info: Option<Value>,
     },
-    /// The server refused the connection.
+    /// The server refused the connection. It stays open until it is closed.
     Rejected {
-        info: Value,
+        info: Option<Value>,
     },
+    /// The server accepted the connection, but for another version of AMF. The
+    /// connection is closed.
+    WrongEncoding,
     /// The server never answered.
     Failed,
     /// The session with the server ended.
@@ -1050,16 +1059,34 @@ impl Connection {
     /// Sends a command to the server: its name, a transaction number, and
     /// its arguments.
     pub fn command(&mut self, name: &str, transaction: f64, arguments: &[Value], now: Millis) {
+        self.command_with(name, transaction, arguments, &[], now);
+    }
+
+    /// Sends a command with more arguments after `arguments`, already in AMF0.
+    fn command_with(
+        &mut self,
+        name: &str,
+        transaction: f64,
+        arguments: &[Value],
+        encoded: &[u8],
+        now: Millis,
+    ) {
         let (Some(server), Some(flow)) = (self.server, self.command_flow) else {
             return;
         };
-        // An AMF0 command message, at time zero.
-        let mut message = vec![0x14, 0, 0, 0, 0];
+        // A command message, at time zero. In the newer encoding it has one more
+        // byte before the same body.
+        let mut message = if self.connected && self.config.object_encoding == 3 {
+            vec![0x11, 0, 0, 0, 0, 0]
+        } else {
+            vec![0x14, 0, 0, 0, 0]
+        };
         amf0::write(&mut message, &Value::String(name.to_string()));
         amf0::write(&mut message, &Value::Number(transaction));
         for argument in arguments {
             amf0::write(&mut message, argument);
         }
+        message.extend_from_slice(encoded);
         self.send(server, flow, &message, now);
     }
 
@@ -1069,6 +1096,11 @@ impl Connection {
         };
         self.command_flow = self.open_flow(server, CONNECTION_FLOW, None);
         let text = |value: &str| Value::String(value.to_string());
+        let page_url = match self.config.page_url.as_str() {
+            "" => Value::Undefined,
+            page_url => text(page_url),
+        };
+        let object_encoding = f64::from(self.config.object_encoding);
         let properties = vec![
             ("app".to_string(), text(&self.config.app)),
             ("flashVer".to_string(), text(&self.config.flash_version)),
@@ -1079,10 +1111,17 @@ impl Connection {
             ("audioCodecs".to_string(), Value::Number(3575.0)),
             ("videoCodecs".to_string(), Value::Number(252.0)),
             ("videoFunction".to_string(), Value::Number(1.0)),
-            ("pageUrl".to_string(), text(&self.config.page_url)),
-            ("objectEncoding".to_string(), Value::Number(3.0)),
+            ("pageUrl".to_string(), page_url),
+            ("objectEncoding".to_string(), Value::Number(object_encoding)),
         ];
-        self.command("connect", 1.0, &[Value::Object(properties)], now);
+        let arguments = std::mem::take(&mut self.config.arguments);
+        self.command_with(
+            "connect",
+            1.0,
+            &[Value::Object(properties)],
+            &arguments,
+            now,
+        );
     }
 
     /// A message on the server's command flow.
@@ -1103,8 +1142,24 @@ impl Connection {
         let transaction = values.get(1).and_then(Value::as_number);
 
         if transaction == Some(1.0) && (name == "_result" || name == "_error") && !self.connected {
-            let info = values.get(3).cloned().unwrap_or(Value::Null);
+            let info = values
+                .get(3)
+                .filter(|info| matches!(info, Value::Object(_) | Value::EcmaArray(_)))
+                .cloned();
             if name == "_result" {
+                // NOTE: AIR takes an answer without an info object for any encoding.
+                let object_encoding = info.as_ref().map(|info| {
+                    info.get("objectEncoding")
+                        .and_then(Value::as_number)
+                        .unwrap_or(0.0)
+                });
+                if object_encoding
+                    .is_some_and(|encoding| encoding != f64::from(self.config.object_encoding))
+                {
+                    self.close(now);
+                    self.events.push_back(Event::WrongEncoding);
+                    return;
+                }
                 self.connected = true;
                 // Tell the server where this end can be reached directly.
                 let addresses: Vec<Value> = self
@@ -1138,6 +1193,8 @@ mod tests {
             swf_url: String::new(),
             page_url: String::new(),
             flash_version: "WIN 32,0,0,465".to_string(),
+            object_encoding: 3,
+            arguments: vec![],
             local_addresses: vec![],
         }
     }

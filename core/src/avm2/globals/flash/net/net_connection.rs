@@ -1,4 +1,4 @@
-use crate::avm2::amf::serialize_value;
+use crate::avm2::amf::{serialize_value, serialize_value_bytes};
 use crate::avm2::error::{make_error_2126, make_error_2132, make_error_2146};
 use crate::avm2::function::FunctionArgs;
 pub use crate::avm2::object::net_connection_allocator;
@@ -15,6 +15,7 @@ use flash_lso::types::AMFVersion;
 use flash_lso::types::ObjectId;
 use flash_lso::types::Value as AMFValue;
 use fnv::FnvHashMap;
+use ruffle_macros::istr;
 use ruffle_wstr::WStr;
 
 pub fn connect<'gc>(
@@ -54,10 +55,32 @@ pub fn connect<'gc>(
                 connection,
                 url.to_string(),
             );
-        } else if url_lower.starts_with(WStr::from_units(b"rtmfp://"))
-            && NetConnections::connect_to_rtmfp(activation.context, connection, url.to_string())
-        {
+        } else if url_lower.starts_with(WStr::from_units(b"rtmfp://")) {
+            let object_encoding = Value::from(this)
+                .get_public_property(istr!("objectEncoding"), activation)?
+                .coerce_to_u32(activation)?;
+            // NOTE: These are always in AMF0, and are read when connect() is called.
+            let mut arguments = vec![];
+            for argument in args.iter().skip(1) {
+                let argument = serialize_value_bytes(activation, argument, AMFVersion::AMF0)
+                    .ok_or("Failed to serialize object")?;
+                arguments.extend(argument);
+            }
             // The result is reported with a netStatus event.
+            if !NetConnections::connect_to_rtmfp(
+                activation.context,
+                connection,
+                url.to_string(),
+                if object_encoding == 0 { 0 } else { 3 },
+                arguments,
+            ) {
+                avm2_stub_method!(
+                    activation,
+                    "flash.net.NetConnection",
+                    "connect",
+                    "with an invalid RTMFP address"
+                );
+            }
         } else {
             avm2_stub_method!(
                 activation,
@@ -83,6 +106,15 @@ pub fn close<'gc>(
     let connection = this
         .as_net_connection()
         .expect("Must be NetConnection object");
+
+    // NOTE: close() does nothing when called from the connection's own netStatus handler.
+    if connection
+        .handle()
+        .is_some_and(|handle| activation.context.net_connections.in_status_handler(handle))
+    {
+        return Ok(Value::Undefined);
+    }
+
     if let Some(previous_handle) = connection.set_handle(None) {
         NetConnections::close(activation.context, previous_handle, true);
     }

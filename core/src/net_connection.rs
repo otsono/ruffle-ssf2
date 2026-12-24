@@ -218,6 +218,8 @@ impl<'gc> NetConnections<'gc> {
         context: &mut UpdateContext<'gc>,
         target: Avm2NetConnectionObject<'gc>,
         url: String,
+        object_encoding: u8,
+        arguments: Vec<u8>,
     ) -> bool {
         // The caller checked the scheme.
         let Some(rest) = url.get("rtmfp://".len()..) else {
@@ -272,6 +274,8 @@ impl<'gc> NetConnections<'gc> {
                 swf_url,
                 page_url,
                 flash_version,
+                object_encoding,
+                arguments,
                 url,
                 outgoing,
                 incoming,
@@ -385,6 +389,45 @@ impl<'gc> NetConnections<'gc> {
         target: Avm2Object<'gc>,
         info: Vec<(&'static str, Avm2Value<'gc>)>,
     ) {
+        let info = Self::status_info(context, info);
+        Self::dispatch_connection_info(context, handle, target, info);
+    }
+
+    /// Dispatches the server's answer to `connect` as a `netStatus` event, with
+    /// all the properties the server gave it.
+    fn dispatch_answer(
+        context: &mut UpdateContext<'gc>,
+        handle: NetConnectionHandle,
+        target: Avm2Object<'gc>,
+        answer: Option<&ruffle_rtmfp::amf0::Value>,
+    ) {
+        // NOTE: Without an info object, no event is dispatched.
+        let Some(answer) = answer else {
+            return;
+        };
+        let mut data = vec![];
+        ruffle_rtmfp::amf0::write(&mut data, answer);
+        let info = AMF0Decoder::default()
+            .parse_single_element(&data)
+            .ok()
+            .and_then(|(_, info)| {
+                let mut activation = Avm2Activation::from_nothing(context);
+                crate::avm2::amf::deserialize_value(&mut activation, &info).ok()
+            })
+            .and_then(|info| info.as_object());
+        if let Some(info) = info {
+            Self::dispatch_connection_info(context, handle, target, info);
+        } else {
+            tracing::warn!("The answer of an RTMFP server could not be read");
+        }
+    }
+
+    fn dispatch_connection_info(
+        context: &mut UpdateContext<'gc>,
+        handle: NetConnectionHandle,
+        target: Avm2Object<'gc>,
+        info: Avm2Object<'gc>,
+    ) {
         let counter = |context: &mut UpdateContext<'gc>, change: i32| {
             if let Some(connection) = context.net_connections.connections.get_mut(handle)
                 && let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol
@@ -393,7 +436,7 @@ impl<'gc> NetConnections<'gc> {
             }
         };
         counter(context, 1);
-        Self::dispatch_status(context, target, info);
+        Self::dispatch_info(context, target, info);
         counter(context, -1);
     }
 
@@ -403,13 +446,29 @@ impl<'gc> NetConnections<'gc> {
         target: Avm2Object<'gc>,
         info: Vec<(&'static str, Avm2Value<'gc>)>,
     ) {
-        let mut activation = Avm2Activation::from_nothing(context);
-        let info_object = Avm2ScriptObject::new_object(activation.context);
+        let info = Self::status_info(context, info);
+        Self::dispatch_info(context, target, info);
+    }
+
+    fn status_info(
+        context: &mut UpdateContext<'gc>,
+        info: Vec<(&'static str, Avm2Value<'gc>)>,
+    ) -> Avm2Object<'gc> {
+        let info_object = Avm2ScriptObject::new_object(context);
         for (key, value) in info {
-            let key = AvmString::new_utf8(activation.gc(), key);
-            info_object.set_dynamic_property(key, value, activation.gc());
+            let key = AvmString::new_utf8(context.gc(), key);
+            info_object.set_dynamic_property(key, value, context.gc());
         }
-        let event = Avm2EventObject::net_status_event_with_info(&mut activation, info_object);
+        info_object
+    }
+
+    fn dispatch_info(
+        context: &mut UpdateContext<'gc>,
+        target: Avm2Object<'gc>,
+        info: Avm2Object<'gc>,
+    ) {
+        let mut activation = Avm2Activation::from_nothing(context);
+        let event = Avm2EventObject::net_status_event_with_info(&mut activation, info);
         Avm2::dispatch_event(activation.context, event, target);
     }
 
@@ -436,34 +495,44 @@ impl<'gc> NetConnections<'gc> {
             AvmString::new_utf8(context.gc(), value).into()
         };
         match event {
-            RtmfpEvent::Connected { .. } => {
+            RtmfpEvent::Connected { info } => {
                 if let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol {
                     rtmfp.connected = true;
                 }
-                let info = vec![
-                    ("level", text(context, "status")),
-                    ("code", text(context, "NetConnection.Connect.Success")),
-                    ("description", text(context, "Connection succeeded")),
-                    ("objectEncoding", 3.into()),
-                ];
-                Self::dispatch_connection_status(context, handle, object.into(), info);
+                Self::dispatch_answer(context, handle, object.into(), info.as_ref());
             }
-            RtmfpEvent::Rejected { .. } | RtmfpEvent::Failed => {
-                let code = if matches!(event, RtmfpEvent::Failed) {
-                    "NetConnection.Connect.Failed"
-                } else {
-                    "NetConnection.Connect.Rejected"
-                };
+            // NOTE: A rejected connection stays open until it is closed.
+            RtmfpEvent::Rejected { info } => {
+                Self::dispatch_answer(context, handle, object.into(), info.as_ref());
+            }
+            RtmfpEvent::Failed => {
                 if let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol {
                     rtmfp.connection = None;
                     rtmfp.connected = false;
                     rtmfp.failed = true;
+                    rtmfp.outgoing.close();
                 }
                 let info = vec![
                     ("level", text(context, "error")),
-                    ("code", text(context, code)),
+                    ("code", text(context, "NetConnection.Connect.Failed")),
                 ];
                 Self::dispatch_connection_status(context, handle, object.into(), info);
+            }
+            RtmfpEvent::WrongEncoding => {
+                // NOTE: The connection counts as connected while this is dispatched.
+                if let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol {
+                    rtmfp.connected = true;
+                }
+                let info = vec![
+                    ("level", text(context, "error")),
+                    ("code", text(context, "NetConnection.Connect.Failed")),
+                    ("description", text(context, "objectEncoding error")),
+                ];
+                Self::dispatch_connection_status(context, handle, object.into(), info);
+                if object.handle() == Some(handle) {
+                    object.set_handle(None);
+                }
+                context.net_connections.connections.remove(handle);
             }
             RtmfpEvent::Closed => {
                 object.set_handle(None);
@@ -884,6 +953,9 @@ pub struct Rtmfp {
     swf_url: String,
     page_url: String,
     flash_version: String,
+    object_encoding: u8,
+    /// The other arguments of `connect()`, in AMF0.
+    arguments: Vec<u8>,
     outgoing: async_channel::Sender<(SocketAddr, Vec<u8>)>,
     incoming: async_channel::Receiver<DatagramEvent>,
     /// The protocol's state, once the socket is open.
@@ -891,7 +963,7 @@ pub struct Rtmfp {
     start: Instant,
     /// Whether the server has accepted the connection.
     connected: bool,
-    /// Whether the connection failed or was rejected.
+    /// Whether the connection failed.
     failed: bool,
     /// The number of `netStatus` events of this connection being dispatched.
     /// `connect()` throws while this is not 0.
@@ -936,6 +1008,8 @@ impl Rtmfp {
                         swf_url: self.swf_url.clone(),
                         page_url: self.page_url.clone(),
                         flash_version: self.flash_version.clone(),
+                        object_encoding: self.object_encoding,
+                        arguments: std::mem::take(&mut self.arguments),
                         local_addresses: local,
                     };
                     let random = Box::new(|bytes: &mut [u8]| {

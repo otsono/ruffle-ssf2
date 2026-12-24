@@ -261,6 +261,7 @@ ruffle_macros::define_common_strings! {
     "number",
     "Number",
     "object",
+    "objectEncoding",
     "Object",
     "off",
     "oldStyle",

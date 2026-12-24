@@ -10,8 +10,15 @@ pub enum Value {
     Number(f64),
     Bool(bool),
     String(String),
+    /// An object. The class name of a typed one is not kept.
     Object(Vec<(String, Value)>),
+    /// An associative array.
+    EcmaArray(Vec<(String, Value)>),
+    Array(Vec<Value>),
+    /// Milliseconds since 1970.
+    Date(f64),
     Null,
+    /// Undefined, or a reference or XML, which are read past.
     Undefined,
     /// Any type this module does not decode. Decoding stops at it.
     Unsupported(u8),
@@ -35,7 +42,7 @@ impl Value {
     /// A property of an object value.
     pub fn get(&self, name: &str) -> Option<&Value> {
         match self {
-            Value::Object(properties) => properties
+            Value::Object(properties) | Value::EcmaArray(properties) => properties
                 .iter()
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value),
@@ -67,17 +74,38 @@ pub fn write(out: &mut Vec<u8>, value: &Value) {
         },
         Value::Object(properties) => {
             out.push(0x03);
-            for (name, value) in properties {
-                let len = name.len().min(usize::from(u16::MAX));
-                put_u16(out, len as u16);
-                out.extend_from_slice(&name.as_bytes()[..len]);
+            write_properties(out, properties);
+        }
+        Value::EcmaArray(properties) => {
+            out.push(0x08);
+            put_u32(out, properties.len() as u32);
+            write_properties(out, properties);
+        }
+        Value::Array(values) => {
+            out.push(0x0a);
+            put_u32(out, values.len() as u32);
+            for value in values {
                 write(out, value);
             }
-            out.extend_from_slice(&[0x00, 0x00, 0x09]);
+        }
+        Value::Date(time) => {
+            out.push(0x0b);
+            out.extend_from_slice(&time.to_be_bytes());
+            put_u16(out, 0);
         }
         Value::Null => out.push(0x05),
         Value::Undefined | Value::Unsupported(_) => out.push(0x06),
     }
+}
+
+fn write_properties(out: &mut Vec<u8>, properties: &[(String, Value)]) {
+    for (name, value) in properties {
+        let len = name.len().min(usize::from(u16::MAX));
+        put_u16(out, len as u16);
+        out.extend_from_slice(&name.as_bytes()[..len]);
+        write(out, value);
+    }
+    out.extend_from_slice(&[0x00, 0x00, 0x09]);
 }
 
 fn read_properties(reader: &mut Reader<'_>, depth: usize) -> Option<Vec<(String, Value)>> {
@@ -104,7 +132,7 @@ pub fn read(reader: &mut Reader<'_>) -> Option<Value> {
 
 fn read_nested(reader: &mut Reader<'_>, depth: usize) -> Option<Value> {
     let marker = reader.u8()?;
-    if matches!(marker, 0x03 | 0x08) && depth >= MAX_DEPTH {
+    if matches!(marker, 0x03 | 0x08 | 0x0a | 0x10) && depth >= MAX_DEPTH {
         return None;
     }
     Some(match marker {
@@ -117,9 +145,40 @@ fn read_nested(reader: &mut Reader<'_>, depth: usize) -> Option<Value> {
         0x03 => Value::Object(read_properties(reader, depth + 1)?),
         0x05 => Value::Null,
         0x06 => Value::Undefined,
+        0x07 => {
+            reader.u16()?;
+            Value::Undefined
+        }
         0x08 => {
             // An associative array: a count that is only a hint, then properties.
             reader.u32()?;
+            Value::EcmaArray(read_properties(reader, depth + 1)?)
+        }
+        0x0a => {
+            let mut values = vec![];
+            for _ in 0..reader.u32()? {
+                let value = read_nested(reader, depth + 1)?;
+                if matches!(value, Value::Unsupported(_)) {
+                    return None;
+                }
+                values.push(value);
+            }
+            Value::Array(values)
+        }
+        0x0b => {
+            let time = f64::from_be_bytes(reader.bytes(8)?.try_into().ok()?);
+            reader.u16()?;
+            Value::Date(time)
+        }
+        0x0d => Value::Undefined,
+        0x0f => {
+            let len = usize::try_from(reader.u32()?).ok()?;
+            reader.bytes(len)?;
+            Value::Undefined
+        }
+        0x10 => {
+            let len = usize::from(reader.u16()?);
+            reader.bytes(len)?;
             Value::Object(read_properties(reader, depth + 1)?)
         }
         0x0c => {
@@ -202,9 +261,55 @@ mod tests {
 
     #[test]
     fn object_with_unsupported_property_fails_cleanly() {
-        // Strict array (0x0a) inside an object property.
-        let bytes = [0x03, 0x00, 0x01, b'k', 0x0a, 0x00, 0x00, 0x09];
+        // A value in AMF3 (0x11) inside an object property.
+        let bytes = [0x03, 0x00, 0x01, b'k', 0x11, 0x01, 0x00, 0x00, 0x09];
         assert!(read(&mut Reader::new(&bytes)).is_none());
+    }
+
+    #[test]
+    fn every_type_of_an_answer_is_read() {
+        let value = Value::EcmaArray(vec![
+            (
+                "list".to_string(),
+                Value::Array(vec![Value::Null, Value::Number(1.0)]),
+            ),
+            ("time".to_string(), Value::Date(1000.0)),
+            (
+                "nested".to_string(),
+                Value::Object(vec![("a".to_string(), Value::Undefined)]),
+            ),
+        ]);
+        let mut out = vec![];
+        write(&mut out, &value);
+        // A reference, the unsupported marker, XML and a typed object, then a
+        // string to show that each was read to its end.
+        out.extend_from_slice(b"\x07\0\x01\x0d\x0f\0\0\0\x02<>");
+        out.extend_from_slice(b"\x10\0\x02Pt\0\x01x\x05\0\0\x09\x02\0\x03end");
+        assert_eq!(
+            read_all(&out),
+            [
+                value,
+                Value::Undefined,
+                Value::Undefined,
+                Value::Undefined,
+                Value::Object(vec![("x".to_string(), Value::Null)]),
+                Value::String("end".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn deeply_nested_arrays_are_refused() {
+        let nested = |levels: usize| {
+            let mut data = [0x0a, 0, 0, 0, 1].repeat(levels);
+            data.push(0x05);
+            data
+        };
+        assert!(read(&mut Reader::new(&nested(MAX_DEPTH))).is_some());
+        assert!(read(&mut Reader::new(&nested(MAX_DEPTH + 1))).is_none());
+        assert!(read(&mut Reader::new(&nested(200_000))).is_none());
+        // A count that the data does not hold.
+        assert!(read(&mut Reader::new(&[0x0a, 0xff, 0xff, 0xff, 0xff, 0x05])).is_none());
     }
 
     #[test]

@@ -30,6 +30,20 @@ fn random(seed: u64) -> Random {
     })
 }
 
+/// The info of an answer to `connect`, in AMF0.
+fn info(object_encoding: Option<f64>) -> Vec<u8> {
+    let mut properties = vec![(
+        "code".to_string(),
+        Value::String("NetConnection.Connect.Success".to_string()),
+    )];
+    if let Some(object_encoding) = object_encoding {
+        properties.push(("objectEncoding".to_string(), Value::Number(object_encoding)));
+    }
+    let mut info = vec![];
+    amf0::write(&mut info, &Value::Object(properties));
+    info
+}
+
 struct Member {
     session: u32,
     group: Vec<u8>,
@@ -44,6 +58,10 @@ struct Server {
     /// The address of each connected peer.
     peers: HashMap<[u8; 32], SocketAddr>,
     members: Vec<Member>,
+    /// The commands received, as whole messages.
+    commands: Vec<Vec<u8>>,
+    /// The answer to `connect`: its name, and its info in AMF0.
+    answer: (&'static str, Vec<u8>),
     out: VecDeque<(SocketAddr, Vec<u8>)>,
 }
 
@@ -55,6 +73,8 @@ impl Server {
             sessions: HashMap::new(),
             peers: HashMap::new(),
             members: vec![],
+            commands: vec![],
+            answer: ("_result", info(Some(3.0))),
             out: VecDeque::new(),
         }
     }
@@ -171,17 +191,15 @@ impl Server {
 
     fn message(&mut self, session_id: u32, message: FlowMessage) {
         if *message.signature == *CONNECTION_FLOW {
+            self.commands.push(message.data.clone());
             let values = amf0::read_all(&message.data[5..]);
             if values[0].as_str() == Some("connect") {
-                let info = Value::Object(vec![(
-                    "code".to_string(),
-                    Value::String("NetConnection.Connect.Success".to_string()),
-                )]);
+                let (name, info) = &self.answer;
                 let mut result = vec![0x14, 0, 0, 0, 0];
-                amf0::write(&mut result, &Value::String("_result".to_string()));
+                amf0::write(&mut result, &Value::String(name.to_string()));
                 amf0::write(&mut result, &Value::Number(1.0));
                 amf0::write(&mut result, &Value::Null);
-                amf0::write(&mut result, &info);
+                result.extend_from_slice(info);
                 let session = self.sessions.get_mut(&session_id).unwrap();
                 let flow = session.open_flow(CONNECTION_FLOW, Some(message.flow));
                 session.send(flow, &result);
@@ -291,16 +309,23 @@ impl Network {
 
     /// Adds a connection and returns its index.
     fn connect(&mut self) -> usize {
-        let index = self.clients.len();
-        let address: SocketAddr = format!("10.0.1.{}:50000", index + 1).parse().unwrap();
-        let config = Config {
+        self.connect_with(Config {
             url: "rtmfp://10.0.0.1/app".to_string(),
             app: "app".to_string(),
             swf_url: String::new(),
             page_url: String::new(),
             flash_version: "WIN 32,0,0,465".to_string(),
-            local_addresses: vec![address],
-        };
+            object_encoding: 3,
+            arguments: vec![],
+            local_addresses: vec![],
+        })
+    }
+
+    /// Adds a connection made with `config`, but for its local address.
+    fn connect_with(&mut self, mut config: Config) -> usize {
+        let index = self.clients.len();
+        let address: SocketAddr = format!("10.0.1.{}:50000", index + 1).parse().unwrap();
+        config.local_addresses = vec![address];
         let seed = index as u64 + 2;
         let connection =
             Connection::new(config, self.server.address, random(seed), self.now).unwrap();
@@ -399,7 +424,7 @@ fn a_connection_is_accepted() {
     let a = network.connect();
     network.run_until(|network| network.clients[a].1.is_connected());
 
-    let Event::Connected { info } = &network.events[a][0] else {
+    let Event::Connected { info: Some(info) } = &network.events[a][0] else {
         panic!("not connected: {:?}", network.events[a]);
     };
     let code = info.get("code").and_then(Value::as_str);
@@ -676,4 +701,113 @@ fn two_groups_over_same_peer_isolate_messages() {
         })
         .collect();
     assert_eq!(g2_events, vec![(g2, b"\x02\x00\x02g2".to_vec())]);
+}
+
+/// What AIR 29 sends for `connect("rtmfp://127.0.0.1:19350/app", "extra", 7, {a: 1})`,
+/// from the message's type on.
+const AIR_CONNECT: &[u8] =
+    b"\x14\0\0\0\x01\x02\0\x07connect\0?\xf0\0\0\0\0\0\0\x03\0\x03app\x02\0\x03app\0\x08flas\
+      hVer\x02\0\x0eMAC 29,0,0,113\0\x06swfUrl\x02\0\x0dapp:/test.swf\0\x05tcUrl\x02\0\x1brt\
+      mfp://127.0.0.1:19350/app\0\x04fpad\x01\0\0\x0ccapabilities\0@m`\0\0\0\0\0\0\x0baudioC\
+      odecs\0@\xab\xee\0\0\0\0\0\0\x0bvideoCodecs\0@o\x80\0\0\0\0\0\0\x0dvideoFunction\0?\
+      \xf0\0\0\0\0\0\0\0\x07pageUrl\x06\0\x0eobjectEncoding\0@\x08\0\0\0\0\0\0\0\0\x09\x02\0\
+      \x05extra\0@\x1c\0\0\0\0\0\0\x03\0\x01a\0?\xf0\0\0\0\0\0\0\0\0\x09";
+
+/// The arguments of that call, which are at its end.
+const AIR_ARGUMENTS: &[u8] =
+    b"\x02\0\x05extra\0@\x1c\0\0\0\0\0\0\x03\0\x01a\0?\xf0\0\0\0\0\0\0\0\0\x09";
+
+fn air_config(object_encoding: u8) -> Config {
+    Config {
+        url: "rtmfp://127.0.0.1:19350/app".to_string(),
+        app: "app".to_string(),
+        swf_url: "app:/test.swf".to_string(),
+        page_url: String::new(),
+        flash_version: "MAC 29,0,0,113".to_string(),
+        object_encoding,
+        arguments: AIR_ARGUMENTS.to_vec(),
+        local_addresses: vec![],
+    }
+}
+
+/// A message without its time, which is the four bytes after its type.
+fn without_time(message: &[u8]) -> (u8, &[u8]) {
+    (message[0], &message[5..])
+}
+
+#[test]
+fn commands_are_what_air_sends() {
+    let mut network = Network::new();
+    network.connect_with(air_config(3));
+    network.run_until(|network| network.server.commands.len() == 2);
+    let commands = &network.server.commands;
+    assert_eq!(without_time(&commands[0]), without_time(AIR_CONNECT));
+    let peer_info = b"\x02\0\x0bsetPeerInfo\0\0\0\0\0\0\0\0\0\x05\x02\0\x0e10.0.1.1:50000";
+    // In AMF3 a command has a zero before the same body.
+    let with_zero = [&[0], &peer_info[..]].concat();
+    assert_eq!(without_time(&commands[1]), (0x11, &with_zero[..]));
+
+    let mut network = Network::new();
+    // Without an object encoding, the answer is for AMF0.
+    network.server.answer = ("_result", info(None));
+    network.connect_with(air_config(0));
+    network.run_until(|network| network.server.commands.len() == 2);
+    assert_eq!(
+        without_time(&network.server.commands[1]),
+        (0x14, &peer_info[..])
+    );
+}
+
+#[test]
+fn an_answer_for_another_object_encoding_ends_the_connection() {
+    for object_encoding in [Some(0.0), None] {
+        let mut network = Network::new();
+        network.server.answer = ("_result", info(object_encoding));
+        let a = network.connect();
+        network.run_until(|network| !network.events[a].is_empty());
+        assert_eq!(network.events[a], [Event::WrongEncoding]);
+        assert!(!network.client(a).is_connected());
+        // AIR does not send its addresses then.
+        assert_eq!(network.server.commands.len(), 1);
+    }
+}
+
+#[test]
+fn a_rejected_connection_stays_open_until_it_is_closed() {
+    let mut network = Network::new();
+    network.server.answer = ("_error", info(None));
+    let a = network.connect();
+    network.run_until(|network| !network.events[a].is_empty());
+    for _ in 0..100 {
+        network.step();
+    }
+    assert!(matches!(network.events[a][..], [Event::Rejected { .. }]));
+    assert!(!network.client(a).is_connected());
+    assert!(network.client(a).server_session().is_some());
+    assert_eq!(network.server.commands.len(), 1);
+
+    let now = network.now;
+    network.client(a).close(now);
+    assert!(network.client(a).server_session().is_none());
+}
+
+#[test]
+fn an_answer_without_a_readable_info_still_counts() {
+    let deep = [0x03, 0x00, 0x01, b'a'].repeat(100_000);
+    for name in ["_result", "_error"] {
+        for info in [vec![], vec![0x05], deep.clone()] {
+            let mut network = Network::new();
+            network.server.answer = (name, info);
+            let a = network.connect();
+            network.run_until(|network| !network.events[a].is_empty());
+            let accepted = name == "_result";
+            let expected = if accepted {
+                Event::Connected { info: None }
+            } else {
+                Event::Rejected { info: None }
+            };
+            assert_eq!(network.events[a], [expected]);
+            assert_eq!(network.client(a).is_connected(), accepted);
+        }
+    }
 }
