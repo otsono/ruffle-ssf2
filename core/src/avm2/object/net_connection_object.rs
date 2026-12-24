@@ -21,6 +21,7 @@ pub fn net_connection_allocator<'gc>(
         NetConnectionObjectData {
             base,
             handle: Cell::new(None),
+            in_status_handler: Cell::new(false),
         },
     ))
     .into();
@@ -43,6 +44,10 @@ pub struct NetConnectionObjectData<'gc> {
     base: ScriptObjectData<'gc>,
 
     handle: Cell<Option<NetConnectionHandle>>,
+
+    /// Whether a `netStatus` event of an RTMFP connection is being dispatched.
+    /// `connect()` throws and `close()` does nothing while it is.
+    in_status_handler: Cell<bool>,
 }
 
 impl<'gc> TObject<'gc> for NetConnectionObject<'gc> {
@@ -58,6 +63,14 @@ impl NetConnectionObject<'_> {
 
     pub fn set_handle(self, handle: Option<NetConnectionHandle>) -> Option<NetConnectionHandle> {
         self.0.handle.replace(handle)
+    }
+
+    pub fn in_status_handler(self) -> bool {
+        self.0.in_status_handler.get()
+    }
+
+    pub fn set_in_status_handler(self, in_status_handler: bool) {
+        self.0.in_status_handler.set(in_status_handler);
     }
 }
 

@@ -18,7 +18,8 @@ pub enum Value {
     /// Milliseconds since 1970.
     Date(f64),
     Null,
-    /// Undefined, or a reference or XML, which are read past.
+    /// Undefined, or AMF0's own marker for an unsupported value, a reference
+    /// or XML, which are read past.
     Undefined,
     /// Any type this module does not decode. Decoding stops at it.
     Unsupported(u8),
@@ -100,7 +101,7 @@ pub fn write(out: &mut Vec<u8>, value: &Value) {
 
 fn write_properties(out: &mut Vec<u8>, properties: &[(String, Value)]) {
     for (name, value) in properties {
-        let len = name.len().min(usize::from(u16::MAX));
+        let len = name.floor_char_boundary(usize::from(u16::MAX));
         put_u16(out, len as u16);
         out.extend_from_slice(&name.as_bytes()[..len]);
         write(out, value);
@@ -299,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn deeply_nested_arrays_are_refused() {
+    fn deeply_nested_values_are_refused() {
         let nested = |levels: usize| {
             let mut data = [0x0a, 0, 0, 0, 1].repeat(levels);
             data.push(0x05);
@@ -308,6 +309,20 @@ mod tests {
         assert!(read(&mut Reader::new(&nested(MAX_DEPTH))).is_some());
         assert!(read(&mut Reader::new(&nested(MAX_DEPTH + 1))).is_none());
         assert!(read(&mut Reader::new(&nested(200_000))).is_none());
+        for open in [
+            &b"\x03\0\x01a"[..],
+            b"\x08\0\0\0\0\0\x01a",
+            b"\x10\0\0\0\x01a",
+        ] {
+            let mut data = open.repeat(MAX_DEPTH + 1);
+            data.push(0x05);
+            data.extend([0, 0, 9].repeat(MAX_DEPTH + 1));
+            assert!(read(&mut Reader::new(&data)).is_none());
+            let mut data = open.repeat(MAX_DEPTH);
+            data.push(0x05);
+            data.extend([0, 0, 9].repeat(MAX_DEPTH));
+            assert!(read(&mut Reader::new(&data)).is_some());
+        }
         // A count that the data does not hold.
         assert!(read(&mut Reader::new(&[0x0a, 0xff, 0xff, 0xff, 0xff, 0x05])).is_none());
     }

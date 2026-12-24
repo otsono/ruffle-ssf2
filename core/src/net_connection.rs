@@ -257,6 +257,12 @@ impl<'gc> NetConnections<'gc> {
             _ => swf_url,
         };
 
+        let target = NetConnectionObject::Avm2(target);
+        // NOTE: The old connection is closed, and says so, before there is a new one.
+        if let Some(existing_handle) = target.set_handle(None) {
+            NetConnections::close(context, existing_handle, false);
+        }
+
         let (outgoing, outgoing_receiver) = async_channel::unbounded();
         let (incoming_sender, incoming) = async_channel::unbounded();
         context.navigator.open_datagram_socket(
@@ -266,7 +272,6 @@ impl<'gc> NetConnections<'gc> {
             incoming_sender,
         );
 
-        let target = NetConnectionObject::Avm2(target);
         let connection = NetConnection {
             object: target,
             protocol: NetConnectionProtocol::Rtmfp(Box::new(Rtmfp {
@@ -283,15 +288,12 @@ impl<'gc> NetConnections<'gc> {
                 start: Instant::now(),
                 connected: false,
                 failed: false,
-                in_status_handler: 0,
+                rejected: false,
             })),
             groups: vec![],
         };
         let handle = context.net_connections.connections.insert(connection);
-
-        if let Some(existing_handle) = target.set_handle(Some(handle)) {
-            NetConnections::close(context, existing_handle, false);
-        }
+        target.set_handle(Some(handle));
         true
     }
 
@@ -371,34 +373,22 @@ impl<'gc> NetConnections<'gc> {
         group.set_group(None);
     }
 
-    /// Returns whether a `netStatus` event of the connection is being dispatched.
-    pub fn in_status_handler(&self, handle: NetConnectionHandle) -> bool {
-        self.connections
-            .get(handle)
-            .is_some_and(|connection| match &connection.protocol {
-                NetConnectionProtocol::Rtmfp(rtmfp) => rtmfp.in_status_handler > 0,
-                _ => false,
-            })
-    }
-
     /// Dispatches a `netStatus` event on a connection, and marks the connection
     /// as dispatching for the duration.
     fn dispatch_connection_status(
         context: &mut UpdateContext<'gc>,
-        handle: NetConnectionHandle,
-        target: Avm2Object<'gc>,
+        target: Avm2NetConnectionObject<'gc>,
         info: Vec<(&'static str, Avm2Value<'gc>)>,
     ) {
         let info = Self::status_info(context, info);
-        Self::dispatch_connection_info(context, handle, target, info);
+        Self::dispatch_connection_info(context, target, info);
     }
 
     /// Dispatches the server's answer to `connect` as a `netStatus` event, with
     /// all the properties the server gave it.
     fn dispatch_answer(
         context: &mut UpdateContext<'gc>,
-        handle: NetConnectionHandle,
-        target: Avm2Object<'gc>,
+        target: Avm2NetConnectionObject<'gc>,
         answer: Option<&ruffle_rtmfp::amf0::Value>,
     ) {
         // NOTE: Without an info object, no event is dispatched.
@@ -416,7 +406,7 @@ impl<'gc> NetConnections<'gc> {
             })
             .and_then(|info| info.as_object());
         if let Some(info) = info {
-            Self::dispatch_connection_info(context, handle, target, info);
+            Self::dispatch_connection_info(context, target, info);
         } else {
             tracing::warn!("The answer of an RTMFP server could not be read");
         }
@@ -424,20 +414,12 @@ impl<'gc> NetConnections<'gc> {
 
     fn dispatch_connection_info(
         context: &mut UpdateContext<'gc>,
-        handle: NetConnectionHandle,
-        target: Avm2Object<'gc>,
+        target: Avm2NetConnectionObject<'gc>,
         info: Avm2Object<'gc>,
     ) {
-        let counter = |context: &mut UpdateContext<'gc>, change: i32| {
-            if let Some(connection) = context.net_connections.connections.get_mut(handle)
-                && let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol
-            {
-                rtmfp.in_status_handler = rtmfp.in_status_handler.saturating_add_signed(change);
-            }
-        };
-        counter(context, 1);
-        Self::dispatch_info(context, target, info);
-        counter(context, -1);
+        target.set_in_status_handler(true);
+        Self::dispatch_info(context, target.into(), info);
+        target.set_in_status_handler(false);
     }
 
     /// Dispatches a `netStatus` event with the given `info` properties.
@@ -499,11 +481,14 @@ impl<'gc> NetConnections<'gc> {
                 if let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol {
                     rtmfp.connected = true;
                 }
-                Self::dispatch_answer(context, handle, object.into(), info.as_ref());
+                Self::dispatch_answer(context, object, info.as_ref());
             }
             // NOTE: A rejected connection stays open until it is closed.
             RtmfpEvent::Rejected { info } => {
-                Self::dispatch_answer(context, handle, object.into(), info.as_ref());
+                if let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol {
+                    rtmfp.rejected = true;
+                }
+                Self::dispatch_answer(context, object, info.as_ref());
             }
             RtmfpEvent::Failed => {
                 if let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol {
@@ -516,7 +501,7 @@ impl<'gc> NetConnections<'gc> {
                     ("level", text(context, "error")),
                     ("code", text(context, "NetConnection.Connect.Failed")),
                 ];
-                Self::dispatch_connection_status(context, handle, object.into(), info);
+                Self::dispatch_connection_status(context, object, info);
             }
             RtmfpEvent::WrongEncoding => {
                 // NOTE: The connection counts as connected while this is dispatched.
@@ -528,7 +513,7 @@ impl<'gc> NetConnections<'gc> {
                     ("code", text(context, "NetConnection.Connect.Failed")),
                     ("description", text(context, "objectEncoding error")),
                 ];
-                Self::dispatch_connection_status(context, handle, object.into(), info);
+                Self::dispatch_connection_status(context, object, info);
                 if object.handle() == Some(handle) {
                     object.set_handle(None);
                 }
@@ -547,7 +532,7 @@ impl<'gc> NetConnections<'gc> {
                     ("code", text(context, "NetGroup.Connect.Success")),
                     ("group", Avm2Object::from(group).into()),
                 ];
-                Self::dispatch_connection_status(context, handle, object.into(), info);
+                Self::dispatch_connection_status(context, object, info);
             }
             RtmfpEvent::NeighborConnected { group, peer_id }
             | RtmfpEvent::NeighborDisconnected { group, peer_id } => {
@@ -620,6 +605,18 @@ impl<'gc> NetConnections<'gc> {
         }
 
         match connection.object {
+            NetConnectionObject::Avm2(object)
+                if matches!(connection.protocol, NetConnectionProtocol::Rtmfp(_)) =>
+            {
+                let info = vec![
+                    (
+                        "code",
+                        AvmString::new_utf8(context.gc(), "NetConnection.Connect.Closed").into(),
+                    ),
+                    ("level", AvmString::new_utf8(context.gc(), "status").into()),
+                ];
+                Self::dispatch_connection_status(context, object, info);
+            }
             NetConnectionObject::Avm2(object) => {
                 let mut activation = Avm2Activation::from_nothing(context);
                 let event = Avm2EventObject::net_status_event(
@@ -965,9 +962,8 @@ pub struct Rtmfp {
     connected: bool,
     /// Whether the connection failed.
     failed: bool,
-    /// The number of `netStatus` events of this connection being dispatched.
-    /// `connect()` throws while this is not 0.
-    in_status_handler: u32,
+    /// Whether the server refused the connection.
+    rejected: bool,
 }
 
 impl Debug for Rtmfp {
@@ -1038,6 +1034,14 @@ impl Rtmfp {
             }
         }
         self.flush();
+        if self.rejected
+            && let Some(connection) = &self.connection
+            && connection.server_session().is_none()
+        {
+            // The server went away. The connection remains for `close()`, but
+            // has no more use for its socket.
+            self.outgoing.close();
+        }
         events
     }
 

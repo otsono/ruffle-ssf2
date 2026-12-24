@@ -711,6 +711,22 @@ impl Connection {
         }
     }
 
+    /// Whether a keying component is one this end made, for this handshake or
+    /// another one. This end's proof of being in a group is made for the far
+    /// end's component, so a peer that sent it back could pass the proof off as
+    /// its own, here or in another session with the same key.
+    fn is_own_component(&self, secret: &[u8], far_component: &[u8]) -> bool {
+        let nonce = crypto::hmac_sha256(secret, far_component);
+        self.sessions
+            .values()
+            .any(|session| session.near_nonce == nonce)
+            || self
+                .handshakes
+                .iter()
+                .filter_map(|handshake| handshake.keying.as_ref())
+                .any(|keying| keying.component == far_component)
+    }
+
     /// The answer to a hello: a cookie and the far end's certificate. This
     /// end answers with its keying message.
     fn hello_answer(&mut self, from: SocketAddr, payload: &[u8], now: Millis) -> Option<()> {
@@ -803,11 +819,6 @@ impl Connection {
         if from != keying.address {
             return None;
         }
-        // Both directions would then share a key and a nonce, and a peer could
-        // pass this end's own proof of being in a group off as its own.
-        if far_component == keying.component {
-            return None;
-        }
         if self.sessions.len() >= MAX_SESSIONS {
             return None;
         }
@@ -820,6 +831,9 @@ impl Connection {
                 .and_then(|(_, value)| group_2_key(value))?,
         };
         let secret = self.key.shared_secret(&far_key)?;
+        if self.is_own_component(&secret, far_component) {
+            return None;
+        }
         let (encrypt, decrypt) = crypto::session_keys(&secret, &keying.component, far_component);
 
         let handshake = self.handshakes.remove(index);
@@ -1019,6 +1033,9 @@ impl Connection {
         }
 
         let secret = self.key.shared_secret(&far_key)?;
+        if self.is_own_component(&secret, far_component) {
+            return None;
+        }
 
         // This end's keying component: no packet HMAC, no session sequence
         // numbers, 64 bytes of extra randomness.
@@ -1131,6 +1148,10 @@ impl Connection {
 
     /// A message on the server's command flow.
     fn server_command(&mut self, session: u32, message: FlowMessage, now: Millis) {
+        if self.server != Some(session) {
+            // An earlier message in the same datagram closed the connection.
+            return;
+        }
         if self.server_flow.is_none() {
             self.server_flow = Some(message.flow);
         }
@@ -1146,6 +1167,7 @@ impl Connection {
         let name = values.first().and_then(Value::as_str).unwrap_or_default();
         let transaction = values.get(1).and_then(Value::as_number);
 
+        // NOTE: AIR takes another answer after a rejection.
         if transaction == Some(1.0) && (name == "_result" || name == "_error") && !self.connected {
             let info = values
                 .get(3)

@@ -30,10 +30,7 @@ pub fn connect<'gc>(
         .expect("Must be NetConnection object");
 
     // NOTE: connect() throws when called from the connection's own netStatus handler.
-    if connection
-        .handle()
-        .is_some_and(|handle| activation.context.net_connections.in_status_handler(handle))
-    {
+    if connection.in_status_handler() {
         return Err(make_error_2132(activation));
     }
 
@@ -108,10 +105,7 @@ pub fn close<'gc>(
         .expect("Must be NetConnection object");
 
     // NOTE: close() does nothing when called from the connection's own netStatus handler.
-    if connection
-        .handle()
-        .is_some_and(|handle| activation.context.net_connections.in_status_handler(handle))
-    {
+    if connection.in_status_handler() {
         return Ok(Value::Undefined);
     }
 

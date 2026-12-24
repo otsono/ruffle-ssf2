@@ -62,6 +62,8 @@ struct Server {
     commands: Vec<Vec<u8>>,
     /// The answer to `connect`: its name, and its info in AMF0.
     answer: (&'static str, Vec<u8>),
+    /// Another answer, sent right after it.
+    second_answer: Option<(&'static str, Vec<u8>)>,
     out: VecDeque<(SocketAddr, Vec<u8>)>,
 }
 
@@ -75,6 +77,7 @@ impl Server {
             members: vec![],
             commands: vec![],
             answer: ("_result", info(Some(3.0))),
+            second_answer: None,
             out: VecDeque::new(),
         }
     }
@@ -194,15 +197,16 @@ impl Server {
             self.commands.push(message.data.clone());
             let values = amf0::read_all(&message.data[5..]);
             if values[0].as_str() == Some("connect") {
-                let (name, info) = &self.answer;
-                let mut result = vec![0x14, 0, 0, 0, 0];
-                amf0::write(&mut result, &Value::String(name.to_string()));
-                amf0::write(&mut result, &Value::Number(1.0));
-                amf0::write(&mut result, &Value::Null);
-                result.extend_from_slice(info);
                 let session = self.sessions.get_mut(&session_id).unwrap();
                 let flow = session.open_flow(CONNECTION_FLOW, Some(message.flow));
-                session.send(flow, &result);
+                for (name, info) in [&self.answer].into_iter().chain(&self.second_answer) {
+                    let mut result = vec![0x14, 0, 0, 0, 0];
+                    amf0::write(&mut result, &Value::String(name.to_string()));
+                    amf0::write(&mut result, &Value::Number(1.0));
+                    amf0::write(&mut result, &Value::Null);
+                    result.extend_from_slice(info);
+                    session.send(flow, &result);
+                }
             }
         } else if *message.signature == *GROUP_FLOW {
             assert_eq!(message.data[..3], [0x01, 0x21, 0x15]);
@@ -752,6 +756,20 @@ fn commands_are_what_air_sends() {
     network.server.answer = ("_result", info(None));
     network.connect_with(air_config(0));
     network.run_until(|network| network.server.commands.len() == 2);
+    // The command differs only in the encoding, 3.0 there and 0.0 here.
+    let mut expected = AIR_CONNECT.to_vec();
+    let name = b"objectEncoding\0";
+    let at = expected
+        .windows(name.len())
+        .position(|w| w == name)
+        .unwrap()
+        + name.len();
+    assert_eq!(expected[at..at + 8], 3f64.to_be_bytes());
+    expected[at..at + 8].copy_from_slice(&0f64.to_be_bytes());
+    assert_eq!(
+        without_time(&network.server.commands[0]),
+        without_time(&expected)
+    );
     assert_eq!(
         without_time(&network.server.commands[1]),
         (0x14, &peer_info[..])
@@ -760,13 +778,19 @@ fn commands_are_what_air_sends() {
 
 #[test]
 fn an_answer_for_another_object_encoding_ends_the_connection() {
-    for object_encoding in [Some(0.0), None] {
+    for (near, far) in [(3, Some(0.0)), (3, None), (0, Some(3.0))] {
         let mut network = Network::new();
-        network.server.answer = ("_result", info(object_encoding));
-        let a = network.connect();
+        network.server.answer = ("_result", info(far));
+        // One in the right encoding, too late.
+        network.server.second_answer = Some(("_result", info(Some(near.into()))));
+        let a = network.connect_with(air_config(near));
         network.run_until(|network| !network.events[a].is_empty());
+        for _ in 0..100 {
+            network.step();
+        }
         assert_eq!(network.events[a], [Event::WrongEncoding]);
         assert!(!network.client(a).is_connected());
+        assert!(network.client(a).server_session().is_none());
         // AIR does not send its addresses then.
         assert_eq!(network.server.commands.len(), 1);
     }
@@ -781,7 +805,9 @@ fn a_rejected_connection_stays_open_until_it_is_closed() {
     for _ in 0..100 {
         network.step();
     }
-    assert!(matches!(network.events[a][..], [Event::Rejected { .. }]));
+    let info = amf0::read(&mut Reader::new(&info(None)));
+    assert!(info.is_some());
+    assert_eq!(network.events[a], [Event::Rejected { info }]);
     assert!(!network.client(a).is_connected());
     assert!(network.client(a).server_session().is_some());
     assert_eq!(network.server.commands.len(), 1);
@@ -789,6 +815,20 @@ fn a_rejected_connection_stays_open_until_it_is_closed() {
     let now = network.now;
     network.client(a).close(now);
     assert!(network.client(a).server_session().is_none());
+}
+
+#[test]
+fn a_connection_is_accepted_after_a_rejection() {
+    let mut network = Network::new();
+    network.server.answer = ("_error", info(None));
+    network.server.second_answer = Some(("_result", info(Some(3.0))));
+    let a = network.connect();
+    network.run_until(|network| network.server.commands.len() == 2);
+    assert!(matches!(
+        network.events[a][..],
+        [Event::Rejected { .. }, Event::Connected { .. }]
+    ));
+    assert!(network.client(a).is_connected());
 }
 
 #[test]
@@ -808,100 +848,161 @@ fn an_answer_without_a_readable_info_still_counts() {
             };
             assert_eq!(network.events[a], [expected]);
             assert_eq!(network.client(a).is_connected(), accepted);
+            for _ in 0..100 {
+                network.step();
+            }
+            let commands = if accepted { 2 } else { 1 };
+            assert_eq!(network.server.commands.len(), commands);
         }
     }
 }
 
-/// A peer that doesn't know the groupspec repeats this end's own keying
-/// component, so that both directions share their key and nonce, and then this
-/// end's own greeting, whose proof holds for it.
-#[test]
-fn a_reflected_greeting_does_not_make_a_neighbor() {
+/// A peer that has a key of its own but doesn't know the groupspec.
+struct Impostor {
+    address: SocketAddr,
+    certificate: Vec<u8>,
+    /// The session id, the public key and the component of the other end's
+    /// keying message.
+    keying: Option<(u32, Vec<u8>, Vec<u8>)>,
+    session: Option<Session>,
+}
+
+/// Has impostors that share a key sought by a member of a group, and returns
+/// how many greetings they got out of it and how many neighbors it has then.
+///
+/// `answer` picks the component each impostor answers a keying message with,
+/// from the components of all keying messages so far and the greetings so far,
+/// or `None` to wait. Every greeting is sent back in every session.
+fn neighbors_of_impostors(
+    count: u8,
+    answer: impl Fn(usize, &[Option<Vec<u8>>], usize) -> Option<Vec<u8>>,
+) -> (usize, usize) {
     let mut network = Network::new();
     let a = network.connect();
     network.run_until(|network| network.clients[a].1.is_connected());
     let group = network.join(a);
     network.run_until(|network| !network.server.members.is_empty());
 
-    let address: SocketAddr = "10.0.2.1:50000".parse().unwrap();
     let key = DhKey::new(&[5; 128]);
-    let mut certificate = vec![0x81, 0x02, 0x1d, 0x02];
-    certificate.extend_from_slice(&key.public);
-    let peer_id = crypto::sha256(&certificate);
-    network.server.peers.insert(peer_id, address);
-    let member = &network.server.members[0];
-    let session = network.server.sessions.get_mut(&member.session).unwrap();
-    let flow = session.open_flow(GROUP_FLOW, Some(member.flow));
-    session.send(flow, &[&[0x0b], &peer_id[..]].concat());
+    let mut impostors = vec![];
+    for index in 0..count {
+        let address: SocketAddr = format!("10.0.2.{}:50000", index + 1).parse().unwrap();
+        // The same key, then an option that makes the certificate another one.
+        let mut certificate = vec![0x81, 0x02, 0x1d, 0x02];
+        certificate.extend_from_slice(&key.public);
+        certificate.extend_from_slice(&[0x02, 0x7f, index]);
+        let peer_id = crypto::sha256(&certificate);
+        network.server.peers.insert(peer_id, address);
+        let member = &network.server.members[0];
+        let session = network.server.sessions.get_mut(&member.session).unwrap();
+        let flow = session.open_flow(GROUP_FLOW, Some(member.flow));
+        session.send(flow, &[&[0x0b], &peer_id[..]].concat());
+        impostors.push(Impostor {
+            address,
+            certificate,
+            keying: None,
+            session: None,
+        });
+    }
 
     let server = network.server.address;
     let own_address = network.clients[a].0;
-    let mut reflected = false;
-    let mut session: Option<Session> = None;
-    let mut answers: VecDeque<(SocketAddr, Vec<u8>)> = VecDeque::new();
+    let mut greetings: Vec<FlowMessage> = vec![];
     for _ in 0..500 {
+        let now = network.now;
         while let Some((to, datagram)) = network.client(a).poll_transmit() {
-            let now = network.now;
             if to == server {
                 network.server.handle_datagram(own_address, &datagram, now);
-            } else if crypto::session_id(&datagram) != Some(0) {
-                let session = session.as_mut().unwrap();
+                continue;
+            }
+            let index = impostors.iter().position(|i| i.address == to).unwrap();
+            let impostor = &mut impostors[index];
+            if crypto::session_id(&datagram) != Some(0) {
+                let session = impostor.session.as_mut().unwrap();
                 let packet = session.open(&datagram).unwrap();
                 let received = session.receive(&packet, own_address, now).unwrap();
                 for message in received.messages {
-                    let flow = session.open_flow(&message.signature, Some(message.flow));
-                    session.send(flow, &message.data);
-                    reflected = true;
+                    for impostor in &mut impostors {
+                        if let Some(session) = &mut impostor.session {
+                            let flow = session.open_flow(&message.signature, None);
+                            session.send(flow, &message.data);
+                        }
+                    }
+                    greetings.push(message);
                 }
-            } else {
-                let packet = crypto::open(&DEFAULT_KEY, &datagram).unwrap();
-                let mut payload = Reader::new(&packet[6..]);
-                let mut answer = vec![];
-                let (kind, far_id) = if packet[3] == 0x30 {
-                    payload.vlu_bytes().unwrap();
-                    put_vlu_bytes(&mut answer, payload.bytes(16).unwrap());
-                    put_vlu_bytes(&mut answer, &[7; 64]);
-                    answer.extend_from_slice(&certificate);
-                    (0x70, 0)
-                } else {
-                    let far_id = payload.u32().unwrap();
-                    payload.vlu_bytes().unwrap();
-                    let far_certificate = payload.vlu_bytes().unwrap();
-                    let component = payload.vlu_bytes().unwrap();
-                    let far_key = &far_certificate[far_certificate.len() - 128..];
-                    let secret = key.shared_secret(far_key).unwrap();
-                    let (encrypt, decrypt) = crypto::session_keys(&secret, component, component);
-                    let nonce = crypto::hmac_sha256(&secret, component);
-                    session = Some(Session::new(
-                        SessionConfig {
-                            near_id: 1,
-                            far_id,
-                            address: own_address,
-                            encrypt,
-                            decrypt,
-                            responder: true,
-                            peer_id: None,
-                            near_nonce: nonce,
-                            far_nonce: nonce,
-                        },
-                        now,
-                    ));
-                    put_u32(&mut answer, 1);
-                    put_vlu_bytes(&mut answer, component);
-                    answer.push(b'X');
-                    (0x78, far_id)
-                };
+                continue;
+            }
+            let packet = crypto::open(&DEFAULT_KEY, &datagram).unwrap();
+            let mut payload = Reader::new(&packet[6..]);
+            if packet[3] == 0x30 {
+                payload.vlu_bytes().unwrap();
+                let mut cookie = vec![];
+                put_vlu_bytes(&mut cookie, payload.bytes(16).unwrap());
+                put_vlu_bytes(&mut cookie, &[7; 64]);
+                cookie.extend_from_slice(&impostor.certificate);
                 let mut packet = vec![0x0b, 0, 0];
-                put_chunk(&mut packet, kind, &answer);
-                answers.push_back((own_address, crypto::seal(&DEFAULT_KEY, far_id, &packet)));
+                put_chunk(&mut packet, 0x70, &cookie);
+                let datagram = crypto::seal(&DEFAULT_KEY, 0, &packet);
+                let address = impostor.address;
+                network.client(a).handle_datagram(address, &datagram, now);
+            } else {
+                let far_id = payload.u32().unwrap();
+                payload.vlu_bytes().unwrap();
+                let certificate = payload.vlu_bytes().unwrap();
+                let far_key = certificate[certificate.len() - 128..].to_vec();
+                let component = payload.vlu_bytes().unwrap().to_vec();
+                impostor.keying = Some((far_id, far_key, component));
             }
         }
-        let now = network.now;
-        if let Some(session) = &mut session {
-            session.transmit(now, &mut answers);
-        }
-        while let Some((_, datagram)) = answers.pop_front() {
-            network.client(a).handle_datagram(address, &datagram, now);
+
+        let components: Vec<Option<Vec<u8>>> = impostors
+            .iter()
+            .map(|impostor| Some(impostor.keying.as_ref()?.2.clone()))
+            .collect();
+        for (index, impostor) in impostors.iter_mut().enumerate() {
+            if let (Some((far_id, far_key, far_component)), None) =
+                (&impostor.keying, &impostor.session)
+                && let Some(component) = answer(index, &components, greetings.len())
+            {
+                let secret = key.shared_secret(far_key).unwrap();
+                let (encrypt, decrypt) = crypto::session_keys(&secret, &component, far_component);
+                let mut session = Session::new(
+                    SessionConfig {
+                        near_id: 1,
+                        far_id: *far_id,
+                        address: own_address,
+                        encrypt,
+                        decrypt,
+                        responder: true,
+                        peer_id: None,
+                        near_nonce: crypto::hmac_sha256(&secret, &component),
+                        far_nonce: crypto::hmac_sha256(&secret, far_component),
+                    },
+                    now,
+                );
+                for greeting in &greetings {
+                    let flow = session.open_flow(&greeting.signature, None);
+                    session.send(flow, &greeting.data);
+                }
+                impostor.session = Some(session);
+                let mut keying_answer = vec![];
+                put_u32(&mut keying_answer, 1);
+                put_vlu_bytes(&mut keying_answer, &component);
+                keying_answer.push(b'X');
+                let mut packet = vec![0x0b, 0, 0];
+                put_chunk(&mut packet, 0x78, &keying_answer);
+                let datagram = crypto::seal(&DEFAULT_KEY, *far_id, &packet);
+                let address = impostor.address;
+                network.client(a).handle_datagram(address, &datagram, now);
+            }
+            if let Some(session) = &mut impostor.session {
+                let mut datagrams = VecDeque::new();
+                session.transmit(now, &mut datagrams);
+                for (_, datagram) in datagrams {
+                    let address = impostor.address;
+                    network.client(a).handle_datagram(address, &datagram, now);
+                }
+            }
         }
         while let Some((_, datagram)) = network.server.out.pop_front() {
             network.client(a).handle_datagram(server, &datagram, now);
@@ -911,11 +1012,33 @@ fn a_reflected_greeting_does_not_make_a_neighbor() {
         network.server.handle_timeout(now);
         network.client(a).handle_timeout(now);
     }
+    assert!(impostors.iter().all(|impostor| impostor.keying.is_some()));
+    (greetings.len(), network.client(a).neighbor_count(group))
+}
 
-    assert!(
-        session.is_some(),
-        "the peer was never sent a keying message"
-    );
-    assert!(!reflected, "a session opened with the reflected component");
-    assert_eq!(network.client(a).neighbor_count(group), 0);
+/// The component this end sent comes back, so that both directions share their
+/// key and nonce, and this end's own greeting would hold for it.
+#[test]
+fn a_reflected_greeting_does_not_make_a_neighbor() {
+    let reflected = neighbors_of_impostors(1, |index, components, _| components[index].clone());
+    assert_eq!(reflected, (0, 0));
+}
+
+/// The second peer answers with the component this end sent to the first, which
+/// gets it a greeting that would hold in the session with the first.
+#[test]
+fn a_greeting_from_another_session_does_not_make_a_neighbor() {
+    let swapped = neighbors_of_impostors(2, |index, components, greetings| match index {
+        // Waits for the greeting before answering.
+        0 => (greetings > 0).then(|| vec![9; 74]),
+        _ => components[0].clone(),
+    });
+    assert_eq!(swapped, (0, 0));
+
+    // The same, with the first session already open.
+    let swapped = neighbors_of_impostors(2, |index, components, greetings| match index {
+        0 => Some(vec![9; 74]),
+        _ => (greetings > 0).then(|| components[0].clone()).flatten(),
+    });
+    assert_eq!(swapped, (1, 0));
 }

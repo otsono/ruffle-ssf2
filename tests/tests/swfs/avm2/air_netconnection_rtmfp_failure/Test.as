@@ -58,6 +58,8 @@ package
             {
                 trace("connect in handler: " + err.errorID);
             }
+            this.connection.close();
+            trace("close in handler: uri=" + this.connection.uri);
             setTimeout(this.finish, 100);
         }
 
