@@ -803,6 +803,11 @@ impl Connection {
         if from != keying.address {
             return None;
         }
+        // Both directions would then share a key and a nonce, and a peer could
+        // pass this end's own proof of being in a group off as its own.
+        if far_component == keying.component {
+            return None;
+        }
         if self.sessions.len() >= MAX_SESSIONS {
             return None;
         }

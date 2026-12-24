@@ -811,3 +811,111 @@ fn an_answer_without_a_readable_info_still_counts() {
         }
     }
 }
+
+/// A peer that doesn't know the groupspec repeats this end's own keying
+/// component, so that both directions share their key and nonce, and then this
+/// end's own greeting, whose proof holds for it.
+#[test]
+fn a_reflected_greeting_does_not_make_a_neighbor() {
+    let mut network = Network::new();
+    let a = network.connect();
+    network.run_until(|network| network.clients[a].1.is_connected());
+    let group = network.join(a);
+    network.run_until(|network| !network.server.members.is_empty());
+
+    let address: SocketAddr = "10.0.2.1:50000".parse().unwrap();
+    let key = DhKey::new(&[5; 128]);
+    let mut certificate = vec![0x81, 0x02, 0x1d, 0x02];
+    certificate.extend_from_slice(&key.public);
+    let peer_id = crypto::sha256(&certificate);
+    network.server.peers.insert(peer_id, address);
+    let member = &network.server.members[0];
+    let session = network.server.sessions.get_mut(&member.session).unwrap();
+    let flow = session.open_flow(GROUP_FLOW, Some(member.flow));
+    session.send(flow, &[&[0x0b], &peer_id[..]].concat());
+
+    let server = network.server.address;
+    let own_address = network.clients[a].0;
+    let mut reflected = false;
+    let mut session: Option<Session> = None;
+    let mut answers: VecDeque<(SocketAddr, Vec<u8>)> = VecDeque::new();
+    for _ in 0..500 {
+        while let Some((to, datagram)) = network.client(a).poll_transmit() {
+            let now = network.now;
+            if to == server {
+                network.server.handle_datagram(own_address, &datagram, now);
+            } else if crypto::session_id(&datagram) != Some(0) {
+                let session = session.as_mut().unwrap();
+                let packet = session.open(&datagram).unwrap();
+                let received = session.receive(&packet, own_address, now).unwrap();
+                for message in received.messages {
+                    let flow = session.open_flow(&message.signature, Some(message.flow));
+                    session.send(flow, &message.data);
+                    reflected = true;
+                }
+            } else {
+                let packet = crypto::open(&DEFAULT_KEY, &datagram).unwrap();
+                let mut payload = Reader::new(&packet[6..]);
+                let mut answer = vec![];
+                let (kind, far_id) = if packet[3] == 0x30 {
+                    payload.vlu_bytes().unwrap();
+                    put_vlu_bytes(&mut answer, payload.bytes(16).unwrap());
+                    put_vlu_bytes(&mut answer, &[7; 64]);
+                    answer.extend_from_slice(&certificate);
+                    (0x70, 0)
+                } else {
+                    let far_id = payload.u32().unwrap();
+                    payload.vlu_bytes().unwrap();
+                    let far_certificate = payload.vlu_bytes().unwrap();
+                    let component = payload.vlu_bytes().unwrap();
+                    let far_key = &far_certificate[far_certificate.len() - 128..];
+                    let secret = key.shared_secret(far_key).unwrap();
+                    let (encrypt, decrypt) = crypto::session_keys(&secret, component, component);
+                    let nonce = crypto::hmac_sha256(&secret, component);
+                    session = Some(Session::new(
+                        SessionConfig {
+                            near_id: 1,
+                            far_id,
+                            address: own_address,
+                            encrypt,
+                            decrypt,
+                            responder: true,
+                            peer_id: None,
+                            near_nonce: nonce,
+                            far_nonce: nonce,
+                        },
+                        now,
+                    ));
+                    put_u32(&mut answer, 1);
+                    put_vlu_bytes(&mut answer, component);
+                    answer.push(b'X');
+                    (0x78, far_id)
+                };
+                let mut packet = vec![0x0b, 0, 0];
+                put_chunk(&mut packet, kind, &answer);
+                answers.push_back((own_address, crypto::seal(&DEFAULT_KEY, far_id, &packet)));
+            }
+        }
+        let now = network.now;
+        if let Some(session) = &mut session {
+            session.transmit(now, &mut answers);
+        }
+        while let Some((_, datagram)) = answers.pop_front() {
+            network.client(a).handle_datagram(address, &datagram, now);
+        }
+        while let Some((_, datagram)) = network.server.out.pop_front() {
+            network.client(a).handle_datagram(server, &datagram, now);
+        }
+        network.now += 10;
+        let now = network.now;
+        network.server.handle_timeout(now);
+        network.client(a).handle_timeout(now);
+    }
+
+    assert!(
+        session.is_some(),
+        "the peer was never sent a keying message"
+    );
+    assert!(!reflected, "a session opened with the reflected component");
+    assert_eq!(network.client(a).neighbor_count(group), 0);
+}
