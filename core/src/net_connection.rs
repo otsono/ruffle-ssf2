@@ -147,11 +147,21 @@ pub fn group_address(peer_id: &[u8]) -> String {
 }
 
 impl<'gc> NetConnections<'gc> {
+    /// Closes the connection that an AVM2 object has, before it gets another one.
+    fn close_replaced(context: &mut UpdateContext<'gc>, target: NetConnectionObject<'gc>) {
+        if let NetConnectionObject::Avm2(object) = target
+            && let Some(existing_handle) = object.set_handle(None)
+        {
+            Self::close(context, existing_handle, false);
+        }
+    }
+
     pub fn connect_to_local<O: Into<NetConnectionObject<'gc>>>(
         context: &mut UpdateContext<'gc>,
         target: O,
     ) {
         let target = target.into();
+        Self::close_replaced(context, target);
         let connection = NetConnection {
             object: target,
             protocol: NetConnectionProtocol::Local,
@@ -173,7 +183,9 @@ impl<'gc> NetConnections<'gc> {
                         ("level", "status"),
                     ],
                 );
+                object.set_in_status_handler(true);
                 Avm2::dispatch_event(activation.context, event, object.into());
+                object.set_in_status_handler(false);
             }
             NetConnectionObject::Avm1(object) => {
                 if let Err(e) = Avm1NetConnectionObject::on_status_event(
@@ -193,6 +205,7 @@ impl<'gc> NetConnections<'gc> {
         url: String,
     ) {
         let target = target.into();
+        Self::close_replaced(context, target);
         let connection = NetConnection {
             object: target,
             protocol: NetConnectionProtocol::FlashRemoting(FlashRemoting {
@@ -258,10 +271,7 @@ impl<'gc> NetConnections<'gc> {
         };
 
         let target = NetConnectionObject::Avm2(target);
-        // NOTE: The old connection is closed, and says so, before there is a new one.
-        if let Some(existing_handle) = target.set_handle(None) {
-            NetConnections::close(context, existing_handle, false);
-        }
+        Self::close_replaced(context, target);
 
         let (outgoing, outgoing_receiver) = async_channel::unbounded();
         let (incoming_sender, incoming) = async_channel::unbounded();
@@ -480,6 +490,7 @@ impl<'gc> NetConnections<'gc> {
             RtmfpEvent::Connected { info } => {
                 if let NetConnectionProtocol::Rtmfp(rtmfp) = &mut connection.protocol {
                     rtmfp.connected = true;
+                    rtmfp.rejected = false;
                 }
                 Self::dispatch_answer(context, object, info.as_ref());
             }
@@ -605,18 +616,6 @@ impl<'gc> NetConnections<'gc> {
         }
 
         match connection.object {
-            NetConnectionObject::Avm2(object)
-                if matches!(connection.protocol, NetConnectionProtocol::Rtmfp(_)) =>
-            {
-                let info = vec![
-                    (
-                        "code",
-                        AvmString::new_utf8(context.gc(), "NetConnection.Connect.Closed").into(),
-                    ),
-                    ("level", AvmString::new_utf8(context.gc(), "status").into()),
-                ];
-                Self::dispatch_connection_status(context, object, info);
-            }
             NetConnectionObject::Avm2(object) => {
                 let mut activation = Avm2Activation::from_nothing(context);
                 let event = Avm2EventObject::net_status_event(
@@ -626,7 +625,9 @@ impl<'gc> NetConnections<'gc> {
                         ("level", "status"),
                     ],
                 );
+                object.set_in_status_handler(true);
                 Avm2::dispatch_event(activation.context, event, object.into());
+                object.set_in_status_handler(false);
 
                 if is_explicit
                     && matches!(connection.protocol, NetConnectionProtocol::FlashRemoting(_))

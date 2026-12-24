@@ -1,0 +1,53 @@
+connect(null)
+  event 'NetConnection.Connect.Success': connected=true uri=null
+    connect threw 2132
+    after close: connected=true uri=null
+  after: connected=true uri=null
+null again
+  event 'NetConnection.Connect.Closed': connected=false uri=null
+    connect threw 2132
+    after close: connected=false uri=null
+  event 'NetConnection.Connect.Success': connected=true uri=null
+    connect threw 2132
+    after close: connected=true uri=null
+  after: connected=true uri=null
+http over null
+  event 'NetConnection.Connect.Closed': connected=false uri=null
+    connect threw 2132
+    after close: connected=false uri=null
+  after: connected=false uri=http://localhost/a
+http over http
+  event 'NetConnection.Connect.Closed': connected=false uri=null
+    connect threw 2132
+    after close: connected=false uri=null
+  after: connected=false uri=http://localhost/b
+null over http
+  event 'NetConnection.Connect.Closed': connected=false uri=null
+    connect threw 2132
+    after close: connected=false uri=null
+  event 'NetConnection.Connect.Success': connected=true uri=null
+    connect threw 2132
+    after close: connected=true uri=null
+  after: connected=true uri=null
+close null
+  event 'NetConnection.Connect.Closed': connected=false uri=null
+    connect threw 2132
+    after close: connected=false uri=null
+  after: connected=false uri=null
+http
+  after: connected=false uri=http://localhost/c
+close http
+  event 'NetConnection.Connect.Closed': connected=false uri=null
+    connect threw 2132
+    after close: connected=false uri=null
+  event '': connected=false uri=null
+  event 'NetConnection.Connect.Success': connected=true uri=null
+    connect threw 2132
+    after close: connected=true uri=null
+    connected
+  event 'NetConnection.Connect.Closed': connected=false uri=null
+    connect threw 2132
+    after close: connected=false uri=null
+    after close: connected=false uri=null
+  after: connected=false uri=null
+done

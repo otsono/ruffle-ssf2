@@ -45,7 +45,7 @@ pub struct NetConnectionObjectData<'gc> {
 
     handle: Cell<Option<NetConnectionHandle>>,
 
-    /// Whether a `netStatus` event of an RTMFP connection is being dispatched.
+    /// Whether a `netStatus` event of the connection is being dispatched.
     /// `connect()` throws and `close()` does nothing while it is.
     in_status_handler: Cell<bool>,
 }
