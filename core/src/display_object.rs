@@ -673,6 +673,14 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.set_flag(DisplayObjectFlags::FRAME_SCRIPTS_IDLE, value);
     }
 
+    pub fn frame_constructed(&self) -> bool {
+        self.contains_flag(DisplayObjectFlags::FRAME_CONSTRUCTED)
+    }
+
+    pub fn set_frame_constructed(&self, value: bool) {
+        self.set_flag(DisplayObjectFlags::FRAME_CONSTRUCTED, value);
+    }
+
     pub fn should_skip_next_enter_frame(&self) -> bool {
         self.contains_flag(DisplayObjectFlags::SKIP_NEXT_ENTER_FRAME)
     }
@@ -1942,10 +1950,16 @@ pub trait TDisplayObject<'gc>:
     /// Set the parent of this display object.
     #[no_dynamic]
     fn set_parent(self, context: &mut UpdateContext<'gc>, parent: Option<DisplayObject<'gc>>) {
-        let had_parent = self.parent().is_some();
+        let old_parent = self.parent();
         let write = Gc::write(context.gc(), self.base());
         DisplayObjectBase::set_parent_ignoring_orphan_list(write, parent);
-        let parent_removed = had_parent && parent.is_none();
+        let parent_removed = old_parent.is_some() && parent.is_none();
+
+        // This object may have something to construct, and the old parent, which
+        // may keep it in its display list, won't be told about it anymore.
+        for parent in [old_parent, parent].into_iter().flatten() {
+            parent.invalidate_frame_construction();
+        }
 
         // This object may bring clips with frame scripts to run to where a goto looks for them.
         if let Some(parent) = parent {
@@ -2404,6 +2418,23 @@ pub trait TDisplayObject<'gc>:
     fn invalidate_frame_scripts(self) {
         for object in core::iter::successors(Some(self), |object| object.parent()) {
             object.base().set_frame_scripts_idle(false);
+        }
+    }
+
+    /// Whether `construct_frame` may have something to do for this object or its children.
+    fn may_need_frame_construction(self) -> bool {
+        self.movie().is_action_script_3() && self.object2().is_none()
+    }
+
+    /// To be called when `construct_frame` may have something to do for this container again.
+    #[no_dynamic]
+    fn invalidate_frame_construction(self) {
+        // The flag is only set on clips whose children don't need anything
+        // either, so a clip without it has no ancestor with it.
+        let mut object = Some(self);
+        while let Some(flagged) = object.filter(|object| object.base().frame_constructed()) {
+            flagged.base().set_frame_constructed(false);
+            object = flagged.parent();
         }
     }
 
@@ -3075,6 +3106,10 @@ bitflags! {
         /// Whether `run_frame_scripts` has nothing to run for this object and its children.
         /// It's unset on an object and its ancestors whenever that may have changed.
         const FRAME_SCRIPTS_IDLE      = 1 << 18;
+
+        /// Whether `construct_frame` has nothing left to do for this object and its children.
+        /// It's unset on an object and its ancestors whenever that may have changed.
+        const FRAME_CONSTRUCTED       = 1 << 19;
     }
 }
 

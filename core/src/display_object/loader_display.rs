@@ -134,6 +134,11 @@ impl<'gc> TDisplayObject<'gc> for LoaderDisplay<'gc> {
         !self.base().frame_scripts_idle()
     }
 
+    fn may_need_frame_construction(self) -> bool {
+        // Loaders don't keep track of this.
+        true
+    }
+
     fn post_instantiation(
         self,
         context: &mut UpdateContext<'gc>,
