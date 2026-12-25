@@ -4,7 +4,7 @@
 use crate::util::checksum;
 use aes::Aes128;
 use aes::cipher::block_padding::NoPadding;
-use aes::cipher::{BlockDecryptMut, BlockEncryptMut, InnerIvInit, KeyInit};
+use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit};
 use hmac::{Hmac, Mac};
 use num_bigint::BigUint;
 use sha2::{Digest, Sha256};
@@ -22,7 +22,8 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes a key of any size");
+    let mut mac =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes a key of any size");
     mac.update(message);
     mac.finalize().into_bytes().into()
 }
@@ -55,7 +56,7 @@ impl PacketKey {
         datagram[4..6].copy_from_slice(&sum.to_be_bytes());
         let len = datagram.len() - 4;
         cbc::Encryptor::<Aes128>::inner_iv_init(self.cipher.clone(), &[0; 16].into())
-            .encrypt_padded_mut::<NoPadding>(&mut datagram[4..], len)
+            .encrypt_padded::<NoPadding>(&mut datagram[4..], len)
             .expect("the packet is padded to whole blocks");
 
         let word = |at: usize| u32::from_be_bytes(datagram[at..at + 4].try_into().unwrap());
@@ -83,7 +84,7 @@ impl PacketKey {
         buffer.clear();
         buffer.extend_from_slice(encrypted);
         cbc::Decryptor::<Aes128>::inner_iv_init(self.cipher.clone(), &[0; 16].into())
-            .decrypt_padded_mut::<NoPadding>(buffer)
+            .decrypt_padded::<NoPadding>(buffer)
             .ok()?;
         let sum = u16::from_be_bytes([buffer[0], buffer[1]]);
         if checksum(&buffer[2..]) != sum {
