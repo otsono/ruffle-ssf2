@@ -1,7 +1,7 @@
 use crate::backend::RenderTargetMode;
-use crate::blend::BlendType;
 use crate::blend::TrivialBlend;
 use crate::blend::alpha_blend_source;
+use crate::blend::{BlendType, ComplexBlend};
 use crate::buffer_pool::TexturePool;
 use crate::mesh::{DrawType, Mesh, as_mesh};
 use crate::surface::Surface;
@@ -18,7 +18,7 @@ use ruffle_render::matrix::Matrix;
 use ruffle_render::quality::StageQuality;
 use ruffle_render::transform::Transform;
 use std::mem;
-use swf::{Color, ColorTransform, Twips};
+use swf::{BlendMode, Color, ColorTransform, Twips};
 use wgpu::Backend;
 use wgpu_profiler::Scope;
 
@@ -206,7 +206,29 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
 }
 
 impl CommandHandler for WgpuCommandHandler<'_, '_> {
-    fn blend(&mut self, commands: CommandList, blend_mode: RenderBlendMode) {
+    fn blend(
+        &mut self,
+        commands: CommandList,
+        blend_mode: RenderBlendMode,
+        color_transform: ColorTransform,
+    ) {
+        let blend_type = BlendType::from(blend_mode);
+        // Only the blends that draw the group's texture as a bitmap can
+        // apply its color transform as they do. For the others, the group
+        // is first drawn with it into the texture that they read.
+        let (commands, color_transform) = if color_transform != ColorTransform::IDENTITY
+            && !matches!(blend_type, BlendType::Trivial(_))
+        {
+            let mut group = CommandList::new();
+            group.blend(
+                commands,
+                RenderBlendMode::Builtin(BlendMode::Layer),
+                color_transform,
+            );
+            (group, ColorTransform::IDENTITY)
+        } else {
+            (commands, color_transform)
+        };
         let surface = Surface::new(
             self.descriptors,
             self.quality,
@@ -215,12 +237,11 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             wgpu::TextureFormat::Rgba8Unorm,
         )
         .with_supersampling(self.descriptors, self.supersample);
-        let commands = if let RenderBlendMode::Builtin(BlendMode::Alpha) = &blend_mode {
+        let commands = if matches!(blend_type, BlendType::Complex(ComplexBlend::Alpha)) {
             alpha_blend_source(&commands)
         } else {
             commands
         };
-        let blend_type = BlendType::from(blend_mode);
         let clear_color = blend_type.default_color();
         let target = surface.draw_commands(
             RenderTargetMode::FreshWithColor(clear_color),
@@ -255,7 +276,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
                         (target.height() / self.supersample) as f32,
                     ),
                     tz: 0.0,
-                    color_transform: Default::default(),
+                    color_transform,
                     perspective_projection: None,
                 };
                 let texture = target.take_color_texture();

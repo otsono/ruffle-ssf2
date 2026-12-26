@@ -70,6 +70,18 @@ impl TransformStack {
         });
     }
 
+    /// Pushes the current transform again without its color transform,
+    /// which is returned.
+    ///
+    /// What is drawn until the matching `pop` makes up a group, and the
+    /// color transform is for whoever draws the group.
+    pub fn push_without_color_transform(&mut self) -> ColorTransform {
+        let mut transform = self.transform();
+        let color_transform = std::mem::take(&mut transform.color_transform);
+        self.stack.push(transform);
+        color_transform
+    }
+
     pub fn pop(&mut self) {
         assert!(self.stack.len() > 1, "Transform stack underflow");
         self.stack.pop();
