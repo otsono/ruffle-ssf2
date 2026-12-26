@@ -8,7 +8,7 @@ use crate::surface::Surface;
 use crate::surface::buffers::{ChunkBufferBuilder, ChunkBuffers, DrawOffsets, DrawVertices};
 use crate::surface::chunk::{Chunk, ChunkBlendMode, DrawCommand};
 use crate::surface::mask::{MaskMode, MaskState};
-use crate::surface::target::{CommandTarget, PoolOrArcTexture};
+use crate::surface::target::PoolOrArcTexture;
 use crate::{Descriptors, PosUvVertex, as_texture};
 use ruffle_render::backend::ShapeHandle;
 use ruffle_render::bitmap::{BitmapHandle, PixelRegion, PixelSnapping};
@@ -18,15 +18,15 @@ use ruffle_render::matrix::Matrix;
 use ruffle_render::quality::StageQuality;
 use ruffle_render::transform::Transform;
 use std::mem;
-use swf::{BlendMode, Color, ColorTransform, Twips};
+use swf::{Color, ColorTransform, Twips};
 use wgpu::Backend;
 use wgpu_profiler::Scope;
 
+/// Whether commands are drawn into a layer: what is in a blend, or a bitmap.
 #[derive(Copy, Clone)]
-pub enum LayerRef<'a> {
+pub enum LayerRef {
     None,
     Current,
-    Parent(&'a CommandTarget),
 }
 
 /// Replaces every blend with a RenderBitmap, with the subcommands rendered out to a temporary texture
@@ -43,7 +43,6 @@ pub fn chunk_blends<'encoder, 'global: 'encoder>(
     width: u32,
     height: u32,
     supersample: u32,
-    nearest_layer: LayerRef,
     texture_pool: &'encoder mut TexturePool,
 ) -> Vec<Chunk> {
     WgpuCommandHandler::new(
@@ -56,7 +55,6 @@ pub fn chunk_blends<'encoder, 'global: 'encoder>(
         width,
         height,
         supersample,
-        nearest_layer,
         texture_pool,
     )
     .chunk_blends(commands)
@@ -68,7 +66,6 @@ struct WgpuCommandHandler<'encoder, 'global: 'encoder> {
     width: u32,
     height: u32,
     supersample: u32,
-    nearest_layer: LayerRef<'encoder>,
     meshes: &'encoder Vec<Mesh>,
     staging_belt: &'encoder mut wgpu::util::StagingBelt,
     chunk_buffers: &'encoder mut ChunkBuffers,
@@ -95,7 +92,6 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
         width: u32,
         height: u32,
         supersample: u32,
-        nearest_layer: LayerRef<'encoder>,
         texture_pool: &'encoder mut TexturePool,
     ) -> Self {
         let chunk_buffer_builder = ChunkBufferBuilder::new(chunk_buffers, &descriptors.limits);
@@ -111,7 +107,6 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
             width,
             height,
             supersample,
-            nearest_layer,
             meshes,
             staging_belt,
             chunk_buffers,
@@ -220,11 +215,6 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             wgpu::TextureFormat::Rgba8Unorm,
         )
         .with_supersampling(self.descriptors, self.supersample);
-        let target_layer = if let RenderBlendMode::Builtin(BlendMode::Layer) = &blend_mode {
-            LayerRef::Current
-        } else {
-            self.nearest_layer
-        };
         let commands = if let RenderBlendMode::Builtin(BlendMode::Alpha) = &blend_mode {
             alpha_blend_source(&commands)
         } else {
@@ -240,7 +230,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             self.staging_belt,
             self.chunk_buffers,
             self.draw_encoder,
-            target_layer,
+            LayerRef::Current,
             self.texture_pool,
         );
         target.ensure_cleared(self.draw_encoder);
