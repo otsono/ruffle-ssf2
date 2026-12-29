@@ -15,6 +15,7 @@ use gc_arena::barrier::{field, unlock};
 use gc_arena::lock::Lock;
 use gc_arena::{Collect, Gc, Mutation};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Collect, Clone, Copy)]
 #[collect(no_drop)]
@@ -23,6 +24,9 @@ pub struct VTable<'gc>(Gc<'gc, VTableData<'gc>>);
 #[derive(Collect, Default)]
 #[collect(no_drop)]
 struct VTableData<'gc> {
+    /// A unique and never reused nonzero ID.
+    id: u64,
+
     scope: Option<ScopeChain<'gc>>,
 
     protected_namespace: Option<Namespace<'gc>>,
@@ -72,7 +76,13 @@ impl<'gc> ClassBoundMethod<'gc> {
 
 impl<'gc> VTable<'gc> {
     pub fn empty(mc: &Mutation<'gc>) -> Self {
-        VTable(Gc::new(mc, VTableData::default()))
+        VTable(Gc::new(
+            mc,
+            VTableData {
+                id: next_vtable_id(),
+                ..Default::default()
+            },
+        ))
     }
 
     /// Builds a new vtable by calculating the flattened list of instance traits
@@ -110,6 +120,10 @@ impl<'gc> VTable<'gc> {
         Self::copy_interface_properties(&mut this, defining_class_def, context);
 
         Ok(VTable(Gc::new(context.gc(), this)))
+    }
+
+    pub fn id(self) -> u64 {
+        self.0.id
     }
 
     pub fn resolved_traits(self) -> &'gc PropertyMap<'gc, Property> {
@@ -523,6 +537,7 @@ impl<'gc> VTable<'gc> {
         }
 
         Ok(VTableData {
+            id: next_vtable_id(),
             scope,
             protected_namespace: defining_class_def.protected_namespace(),
             resolved_traits,
@@ -595,6 +610,12 @@ impl<'gc> VTable<'gc> {
             .filter(|(_, ns, _)| ns.is_public_unnamed())
             .map(|(name, _, prop)| (name, *prop))
     }
+}
+
+fn next_vtable_id() -> u64 {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Debug)]

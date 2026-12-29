@@ -2278,13 +2278,17 @@ fn abstract_interpret_ops<'gc>(
 
             Op::CallMethod { .. }
             | Op::CallNative { .. }
+            | Op::CallPropertyCached { .. }
+            | Op::CallPropVoidCached { .. }
             | Op::CoerceSwapPop { .. }
             | Op::CoerceDSwapPop
             | Op::CoerceISwapPop
             | Op::CoerceUSwapPop
             | Op::ConstructSlot { .. }
+            | Op::GetPropertyCached { .. }
             | Op::GetScriptGlobals { .. }
             | Op::PopJump { .. }
+            | Op::SetPropertyCached { .. }
             | Op::SetSlotCoerceI { .. }
             | Op::SetSlotNoCoerce { .. } => unreachable!("Custom ops should not be encountered"),
         }

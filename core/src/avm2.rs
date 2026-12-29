@@ -59,6 +59,7 @@ mod op;
 mod optimizer;
 mod parameters;
 pub mod property;
+mod property_cache;
 mod property_map;
 mod qname;
 mod regexp;

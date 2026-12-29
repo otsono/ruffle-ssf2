@@ -18,6 +18,7 @@ use crate::avm2::object::{
     XmlListObject,
 };
 use crate::avm2::op::{LookupSwitch, Op};
+use crate::avm2::property_cache::PropertyCache;
 use crate::avm2::scope::{Scope, ScopeChain, search_scope_stack};
 use crate::avm2::script::Script;
 use crate::avm2::stack::StackFrame;
@@ -615,6 +616,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let verified_info = method.get_verified_info();
         let opcodes = verified_info.parsed_code.as_slice();
+        let property_caches = &verified_info.property_caches;
 
         self.timeout_check()?;
 
@@ -655,6 +657,12 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                     multiname,
                     num_args,
                 } => self.op_call_property(*multiname, *num_args),
+                Op::CallPropertyCached {
+                    cache_index,
+                    num_args,
+                } => {
+                    self.op_call_property_cached(&property_caches[*cache_index as usize], *num_args)
+                }
                 Op::CallPropLex {
                     multiname,
                     num_args,
@@ -663,15 +671,27 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                     multiname,
                     num_args,
                 } => self.op_call_prop_void(*multiname, *num_args),
+                Op::CallPropVoidCached {
+                    cache_index,
+                    num_args,
+                } => self
+                    .op_call_prop_void_cached(&property_caches[*cache_index as usize], *num_args),
                 Op::CallStatic { method, num_args } => self.op_call_static(*method, *num_args),
                 Op::CallSuper {
                     multiname,
                     num_args,
                 } => self.op_call_super(*multiname, *num_args),
-                Op::GetPropertyStatic { multiname } => self.op_get_property_static(*multiname),
+                Op::GetPropertyStatic { .. } | Op::SetPropertyStatic { .. } => {
+                    unreachable!("`cache_property_lookups` replaces these ops")
+                }
+                Op::GetPropertyCached { cache_index } => {
+                    self.op_get_property_cached(&property_caches[*cache_index as usize])
+                }
                 Op::GetPropertyFast { multiname } => self.op_get_property_fast(*multiname),
                 Op::GetPropertySlow { multiname } => self.op_get_property_slow(*multiname),
-                Op::SetPropertyStatic { multiname } => self.op_set_property_static(*multiname),
+                Op::SetPropertyCached { cache_index } => {
+                    self.op_set_property_cached(&property_caches[*cache_index as usize])
+                }
                 Op::SetPropertyFast { multiname } => self.op_set_property_fast(*multiname),
                 Op::SetPropertySlow { multiname } => self.op_set_property_slow(*multiname),
                 Op::InitProperty { multiname } => self.op_init_property(*multiname),
@@ -1084,6 +1104,23 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         Ok(())
     }
 
+    fn op_call_property_cached(
+        &mut self,
+        cache: &PropertyCache<'gc>,
+        arg_count: u32,
+    ) -> Result<(), Error<'gc>> {
+        let args = self.get_args(arg_count);
+        let receiver = self
+            .pop_stack()
+            .null_check(self, Some(&cache.multiname()))?;
+
+        let value = receiver.call_property_cached(cache, args, self)?;
+
+        self.push_stack(value);
+
+        Ok(())
+    }
+
     fn op_call_prop_lex(
         &mut self,
         multiname: Gc<'gc, Multiname<'gc>>,
@@ -1110,6 +1147,21 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let receiver = self.pop_stack().null_check(self, Some(&multiname))?;
 
         receiver.call_property(&multiname, args, self)?;
+
+        Ok(())
+    }
+
+    fn op_call_prop_void_cached(
+        &mut self,
+        cache: &PropertyCache<'gc>,
+        arg_count: u32,
+    ) -> Result<(), Error<'gc>> {
+        let args = self.get_args(arg_count);
+        let receiver = self
+            .pop_stack()
+            .null_check(self, Some(&cache.multiname()))?;
+
+        receiver.call_property_cached(cache, args, self)?;
 
         Ok(())
     }
@@ -1196,14 +1248,13 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         }
     }
 
-    fn op_get_property_static(
-        &mut self,
-        multiname: Gc<'gc, Multiname<'gc>>,
-    ) -> Result<(), Error<'gc>> {
+    fn op_get_property_cached(&mut self, cache: &PropertyCache<'gc>) -> Result<(), Error<'gc>> {
         // default path for static names
-        let object = self.pop_stack().null_check(self, Some(&multiname))?;
+        let object = self
+            .pop_stack()
+            .null_check(self, Some(&cache.multiname()))?;
 
-        let value = object.get_property(&multiname, self)?;
+        let value = object.get_property_cached(cache, self)?;
         self.push_stack(value);
 
         Ok(())
@@ -1296,17 +1347,16 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         Ok(())
     }
 
-    fn op_set_property_static(
-        &mut self,
-        multiname: Gc<'gc, Multiname<'gc>>,
-    ) -> Result<(), Error<'gc>> {
+    fn op_set_property_cached(&mut self, cache: &PropertyCache<'gc>) -> Result<(), Error<'gc>> {
         // default path for static names
 
         let value = self.pop_stack();
 
-        let object = self.pop_stack().null_check(self, Some(&multiname))?;
+        let object = self
+            .pop_stack()
+            .null_check(self, Some(&cache.multiname()))?;
 
-        object.set_property(&multiname, value, self)?;
+        object.set_property_cached(cache, value, self)?;
 
         Ok(())
     }

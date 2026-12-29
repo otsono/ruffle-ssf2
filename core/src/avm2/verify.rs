@@ -7,6 +7,7 @@ use crate::avm2::error::{
 };
 use crate::avm2::method::Method;
 use crate::avm2::op::{LookupSwitch, Op};
+use crate::avm2::property_cache::PropertyCache;
 use crate::avm2::script::TranslationUnit;
 use crate::avm2::{Activation, Error, QName};
 use crate::string::AvmString;
@@ -24,6 +25,9 @@ use swf::error::AbcParseError;
 #[collect(no_drop)]
 pub struct VerifiedMethodInfo<'gc> {
     pub parsed_code: Vec<Op<'gc>>,
+
+    /// The caches used by the ops with a `cache_index`.
+    pub property_caches: Box<[PropertyCache<'gc>]>,
 
     pub exceptions: Vec<Exception<'gc>>,
 }
@@ -513,10 +517,61 @@ pub fn verify_method<'gc>(
         jump_targets,
     )?;
 
+    let property_caches = cache_property_lookups(&mut verified_code);
+
     Ok(VerifiedMethodInfo {
         parsed_code: verified_code,
+        property_caches,
         exceptions: new_exceptions,
     })
+}
+
+/// Gives each op that has to look up a static multiname at runtime its own
+/// cache. This runs after the optimizer, so that only the lookups that it
+/// couldn't resolve get one.
+fn cache_property_lookups<'gc>(code: &mut [Op<'gc>]) -> Box<[PropertyCache<'gc>]> {
+    let mut caches = Vec::new();
+
+    let mut add_cache = |multiname| {
+        caches.push(PropertyCache::new(multiname));
+        (caches.len() - 1) as u32
+    };
+
+    for op in code {
+        match *op {
+            Op::GetPropertyStatic { multiname } => {
+                *op = Op::GetPropertyCached {
+                    cache_index: add_cache(multiname),
+                };
+            }
+            Op::SetPropertyStatic { multiname } => {
+                *op = Op::SetPropertyCached {
+                    cache_index: add_cache(multiname),
+                };
+            }
+            Op::CallProperty {
+                multiname,
+                num_args,
+            } if !multiname.has_lazy_component() => {
+                *op = Op::CallPropertyCached {
+                    cache_index: add_cache(multiname),
+                    num_args,
+                };
+            }
+            Op::CallPropVoid {
+                multiname,
+                num_args,
+            } if !multiname.has_lazy_component() => {
+                *op = Op::CallPropVoidCached {
+                    cache_index: add_cache(multiname),
+                    num_args,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    caches.into_boxed_slice()
 }
 
 fn create_activation_class<'gc>(

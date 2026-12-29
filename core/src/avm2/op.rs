@@ -51,6 +51,12 @@ pub enum Op<'gc> {
 
         num_args: u32,
     },
+    /// A `CallProperty` with a static multiname. See `cache_property_lookups`.
+    CallPropertyCached {
+        cache_index: u32,
+
+        num_args: u32,
+    },
     CallPropLex {
         multiname: Gc<'gc, Multiname<'gc>>,
 
@@ -58,6 +64,12 @@ pub enum Op<'gc> {
     },
     CallPropVoid {
         multiname: Gc<'gc, Multiname<'gc>>,
+
+        num_args: u32,
+    },
+    /// A `CallPropVoid` with a static multiname. See `cache_property_lookups`.
+    CallPropVoidCached {
+        cache_index: u32,
 
         num_args: u32,
     },
@@ -163,6 +175,10 @@ pub enum Op<'gc> {
     //    the verifier emits GetPropertySlow.
     GetPropertyStatic {
         multiname: Gc<'gc, Multiname<'gc>>,
+    },
+    /// The final form of `GetPropertyStatic`. See `cache_property_lookups`.
+    GetPropertyCached {
+        cache_index: u32,
     },
     GetPropertyFast {
         multiname: Gc<'gc, Multiname<'gc>>,
@@ -303,6 +319,10 @@ pub enum Op<'gc> {
     // See the comments on the GetProperty op
     SetPropertyStatic {
         multiname: Gc<'gc, Multiname<'gc>>,
+    },
+    /// The final form of `SetPropertyStatic`. See `cache_property_lookups`.
+    SetPropertyCached {
+        cache_index: u32,
     },
     SetPropertyFast {
         multiname: Gc<'gc, Multiname<'gc>>,

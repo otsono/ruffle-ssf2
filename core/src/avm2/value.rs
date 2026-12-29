@@ -10,6 +10,7 @@ use crate::avm2::function::{FunctionArgs, exec};
 use crate::avm2::index::ArrayIndex;
 use crate::avm2::object::{NamespaceObject, Object, TObject};
 use crate::avm2::property::Property;
+use crate::avm2::property_cache::PropertyCache;
 use crate::avm2::script::TranslationUnit;
 use crate::avm2::vtable::VTable;
 use crate::avm2::{Error, Multiname};
@@ -963,8 +964,32 @@ impl<'gc> Value<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
         let vtable = self.vtable(activation);
+        let property = vtable.get_trait(multiname);
 
-        match vtable.get_trait(multiname) {
+        self.get_property_with_trait(vtable, property, multiname, activation)
+    }
+
+    /// Like `get_property`, but looks up the trait through the given cache.
+    pub fn get_property_cached(
+        &self,
+        cache: &PropertyCache<'gc>,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<Value<'gc>, Error<'gc>> {
+        let vtable = self.vtable(activation);
+        let property = cache.get_trait(vtable);
+
+        self.get_property_with_trait(vtable, property, &cache.multiname(), activation)
+    }
+
+    #[inline]
+    fn get_property_with_trait(
+        &self,
+        vtable: VTable<'gc>,
+        property: Option<Property>,
+        multiname: &Multiname<'gc>,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<Value<'gc>, Error<'gc>> {
+        match property {
             Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) => {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
@@ -1057,8 +1082,33 @@ impl<'gc> Value<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<(), Error<'gc>> {
         let vtable = self.vtable(activation);
+        let property = vtable.get_trait(multiname);
 
-        match vtable.get_trait(multiname) {
+        self.set_property_with_trait(property, multiname, value, activation)
+    }
+
+    /// Like `set_property`, but looks up the trait through the given cache.
+    pub fn set_property_cached(
+        &self,
+        cache: &PropertyCache<'gc>,
+        value: Value<'gc>,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<(), Error<'gc>> {
+        let vtable = self.vtable(activation);
+        let property = cache.get_trait(vtable);
+
+        self.set_property_with_trait(property, &cache.multiname(), value, activation)
+    }
+
+    #[inline]
+    fn set_property_with_trait(
+        &self,
+        property: Option<Property>,
+        multiname: &Multiname<'gc>,
+        value: Value<'gc>,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<(), Error<'gc>> {
+        match property {
             Some(Property::Slot { slot_id }) => {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
@@ -1199,8 +1249,33 @@ impl<'gc> Value<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
         let vtable = self.vtable(activation);
+        let property = vtable.get_trait(multiname);
 
-        match vtable.get_trait(multiname) {
+        self.call_property_with_trait(property, multiname, arguments, activation)
+    }
+
+    /// Like `call_property`, but looks up the trait through the given cache.
+    pub fn call_property_cached(
+        &self,
+        cache: &PropertyCache<'gc>,
+        arguments: FunctionArgs<'_, 'gc>,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<Value<'gc>, Error<'gc>> {
+        let vtable = self.vtable(activation);
+        let property = cache.get_trait(vtable);
+
+        self.call_property_with_trait(property, &cache.multiname(), arguments, activation)
+    }
+
+    #[inline]
+    fn call_property_with_trait(
+        &self,
+        property: Option<Property>,
+        multiname: &Multiname<'gc>,
+        arguments: FunctionArgs<'_, 'gc>,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<Value<'gc>, Error<'gc>> {
+        match property {
             Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) => {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
