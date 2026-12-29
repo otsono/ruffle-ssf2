@@ -20,7 +20,7 @@ pub struct TransformStack {
 }
 
 /// The precision of translations in Flash Player when drawing to a bitmap.
-const QUARTER_PIXEL: i32 = Twips::TWIPS_PER_PIXEL / 4;
+const QUARTER_PIXEL: i64 = Twips::TWIPS_PER_PIXEL as i64 / 4;
 
 impl TransformStack {
     pub fn new() -> Self {
@@ -48,13 +48,13 @@ impl TransformStack {
         if self.round_translations {
             let is_first = self.stack.len() == 1;
             let round = |from: Twips, to: Twips| {
-                let added = to.get() - from.get();
+                let added = i64::from(to.get()) - i64::from(from.get());
                 let quarters = if is_first {
                     added.div_euclid(QUARTER_PIXEL)
                 } else {
                     (2 * added + QUARTER_PIXEL).div_euclid(2 * QUARTER_PIXEL)
                 };
-                Twips::new(from.get() + quarters * QUARTER_PIXEL)
+                Twips::new((i64::from(from.get()) + quarters * QUARTER_PIXEL) as i32)
             };
             matrix.tx = round(cur_transform.matrix.tx, matrix.tx);
             matrix.ty = round(cur_transform.matrix.ty, matrix.ty);
