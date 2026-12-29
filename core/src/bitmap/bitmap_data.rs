@@ -172,6 +172,17 @@ impl Color {
         Self::rgba(r, g, b, a)
     }
 
+    /// Copies the pixels of an RGB or RGBA bitmap.
+    #[must_use]
+    pub fn from_bitmap(bitmap: &Bitmap<'_>) -> Vec<Self> {
+        if bitmap.format() == BitmapFormat::Rgba {
+            let pixels = bitmap.data().as_chunks::<4>().0.iter();
+            pixels.map(|&[r, g, b, a]| Self::rgba(r, g, b, a)).collect()
+        } else {
+            bitmap.as_colors().map(Self::from).collect()
+        }
+    }
+
     fn slice_as_rgba(slice: &[Self]) -> &[u8] {
         bytemuck::cast_slice(slice)
     }

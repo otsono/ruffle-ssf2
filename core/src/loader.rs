@@ -1875,7 +1875,7 @@ impl<'gc> MovieLoader<'gc> {
                     bitmap.width(),
                     bitmap.height(),
                     transparency,
-                    bitmap.as_colors().map(Color::from).collect(),
+                    Color::from_bitmap(&bitmap),
                 );
 
                 let bitmapdata_avm2 =

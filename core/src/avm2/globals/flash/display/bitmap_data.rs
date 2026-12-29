@@ -97,10 +97,7 @@ pub fn fill_bitmap_data_from_symbol<'gc>(
         bitmap.width(),
         bitmap.height(),
         true,
-        bitmap
-            .as_colors()
-            .map(crate::bitmap::bitmap_data::Color::from)
-            .collect(),
+        crate::bitmap::bitmap_data::Color::from_bitmap(&bitmap),
     )
 }
 

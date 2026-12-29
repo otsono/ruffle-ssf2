@@ -7,7 +7,7 @@ use crate::avm2::{
     ClassObject as Avm2ClassObject, FunctionArgs as Avm2FunctionArgs,
     StageObject as Avm2StageObject,
 };
-use crate::bitmap::bitmap_data::BitmapData;
+use crate::bitmap::bitmap_data::{BitmapData, Color};
 use crate::context::{RenderContext, UpdateContext};
 use crate::display_object::{
     BoundsMode, DisplayObjectBase, DisplayObjectPtr, DisplayObjectWeak, TDisplayObject,
@@ -194,10 +194,7 @@ impl<'gc> Bitmap<'gc> {
                 "Bitmap objects can only be constructed from RGB or RGBA source bitmaps"
             ),
         };
-        let pixels: Vec<_> = bitmap
-            .as_colors()
-            .map(crate::bitmap::bitmap_data::Color::from)
-            .collect();
+        let pixels = Color::from_bitmap(&bitmap);
         let bitmap_data = BitmapData::new_with_pixels(mc, width, height, transparency, pixels);
 
         let smoothing = true;

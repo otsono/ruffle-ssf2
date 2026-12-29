@@ -1407,10 +1407,7 @@ fn load_bitmap<'gc>(
         bitmap.width(),
         bitmap.height(),
         transparency,
-        bitmap
-            .as_colors()
-            .map(crate::bitmap::bitmap_data::Color::from)
-            .collect(),
+        crate::bitmap::bitmap_data::Color::from_bitmap(&bitmap),
     );
     Ok(new_bitmap_data(
         this.get_local_stored(istr!("prototype"), activation),
