@@ -582,13 +582,6 @@ impl Player {
         while frame < max_frames_per_tick
             && self.frame_accumulator + early_frame_tolerance >= frame_duration
         {
-            // Flash Player has a render phase after every frame. When this tick
-            // runs more than one frame, only the last one is rendered, so the
-            // earlier ones get their `Event.RENDER` here.
-            if frame > 0 {
-                self.broadcast_render_if_invalidated();
-            }
-
             let timer = Instant::now();
             self.run_frame();
             let elapsed = timer.elapsed().as_millis() as f64;
@@ -2059,19 +2052,6 @@ impl Player {
         self.render_impl::<true>();
     }
 
-    /// Dispatches `Event.RENDER` if `Stage.invalidate()` was called since the
-    /// last time it was dispatched.
-    fn broadcast_render_if_invalidated(&mut self) {
-        let invalidated = self.enter_arena(|_, gc_root, _| gc_root.stage.invalidated());
-
-        if invalidated {
-            self.update(|context| {
-                let stage = context.stage;
-                stage.broadcast_render(context);
-            });
-        }
-    }
-
     /// Does everything `render` does, except drawing the frame itself.
     ///
     /// `Event.RENDER` is dispatched, the display list is updated (e.g. pending
@@ -2083,7 +2063,14 @@ impl Player {
 
     #[instrument(name = "render", level = "debug", skip_all)]
     fn render_impl<const DRAW_FRAME: bool>(&mut self) {
-        self.broadcast_render_if_invalidated();
+        let invalidated = self.enter_arena(|_, gc_root, _| gc_root.stage.invalidated());
+
+        if invalidated {
+            self.update(|context| {
+                let stage = context.stage;
+                stage.broadcast_render(context);
+            });
+        }
 
         let mut background_color = Color::WHITE;
 

@@ -1,8 +1,0 @@
-frame 1: 0 render events so far
-frame 2: 1 render events so far
-frame 3: 2 render events so far
-frame 4: 3 render events so far
-frame 5: 4 render events so far
-frame 6: 5 render events so far
-frame 7: 6 render events so far
-frame 8: 7 render events so far

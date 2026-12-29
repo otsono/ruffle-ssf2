@@ -422,14 +422,12 @@ impl MainWindow {
     fn render_movie_if_needed(&self) {
         let mut player = self.player.get();
         let player_needs_render = player.as_ref().is_some_and(|p| p.needs_render());
-        if player_needs_render && let Some(player) = player.as_deref_mut() {
-            if self.minimized || self.occluded {
-                // Nobody can see the frame, but the movie still gets its
-                // `Event.RENDER`, as it does in Flash Player.
-                player.render_no_draw();
-            } else {
-                player.render();
-            }
+        if player_needs_render
+            && !self.minimized
+            && !self.occluded
+            && let Some(player) = player.as_deref_mut()
+        {
+            player.render();
         }
         if player_needs_render || self.gui.needs_render() {
             self.gui.window().request_redraw();
