@@ -394,8 +394,7 @@ pub fn line_style<'gc>(
             let joints = args.try_get_string(6);
             let miter_limit = args.get_f64(7);
 
-            // Flash Player rounds the thickness to an integer, with ties to even.
-            let width = Twips::from_pixels(thickness.clamp(0.0, 255.0).round_ties_even());
+            let width = Twips::from_pixels(thickness.clamp(0.0, 255.0));
             let color = color_from_args(color, alpha);
             let join_style = joints_to_join_style(joints, miter_limit);
             let (allow_scale_x, allow_scale_y) = scale_mode_to_allow_scale_bits(&scale_mode)?;
@@ -1575,8 +1574,7 @@ fn handle_igraphics_data<'gc>(
                 .get_slot(graphics_stroke_slots::_SCALE_MODE)
                 .coerce_to_string(activation)?;
 
-            // Flash Player rounds the thickness to an integer, with ties to even.
-            let width = Twips::from_pixels(thickness.clamp(0.0, 255.0).round_ties_even());
+            let width = Twips::from_pixels(thickness.clamp(0.0, 255.0));
             let join_style = joints_to_join_style(joints, miter_limit);
             let (allow_scale_x, allow_scale_y) = scale_mode_to_allow_scale_bits(&scale_mode)?;
 
