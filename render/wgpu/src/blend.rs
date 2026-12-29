@@ -110,6 +110,17 @@ impl TrivialBlend {
     }
 }
 
+fn is_alpha_or_erase(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Blend(
+            _,
+            RenderBlendMode::Builtin(BlendMode::Alpha | BlendMode::Erase),
+            _
+        )
+    )
+}
+
 /// How the commands of an object drawn with `BlendMode::Alpha` are redrawn by
 /// [`alpha_blend_source`].
 #[derive(Copy, Clone)]
@@ -162,6 +173,11 @@ impl AlphaBlendPass {
 
     fn append(self, commands: &CommandList, out: &mut CommandList) {
         for command in &commands.commands {
+            // An alpha or erase doesn't draw anything itself.
+            if matches!(self, AlphaBlendPass::Coverage) && is_alpha_or_erase(command) {
+                continue;
+            }
+
             out.commands.push(match command.clone() {
                 Command::RenderBitmap {
                     transform,
@@ -256,6 +272,19 @@ impl AlphaBlendPass {
 pub fn alpha_blend_source(commands: &CommandList) -> CommandList {
     let mut out = CommandList::new();
     AlphaBlendPass::Coverage.append(commands, &mut out);
-    AlphaBlendPass::Alpha.append(commands, &mut out);
+
+    // An alpha or erase in the object takes away from its alpha, not from the
+    // white, so they need a layer of their own.
+    if commands.commands.iter().any(is_alpha_or_erase) {
+        let mut layer = CommandList::new();
+        AlphaBlendPass::Alpha.append(commands, &mut layer);
+        out.commands.push(Command::Blend(
+            layer,
+            RenderBlendMode::Builtin(BlendMode::Layer),
+            ColorTransform::IDENTITY,
+        ));
+    } else {
+        AlphaBlendPass::Alpha.append(commands, &mut out);
+    }
     out
 }
