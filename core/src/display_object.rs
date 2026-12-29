@@ -1955,14 +1955,10 @@ pub trait TDisplayObject<'gc>:
         DisplayObjectBase::set_parent_ignoring_orphan_list(write, parent);
         let parent_removed = old_parent.is_some() && parent.is_none();
 
-        // This object may have something to construct, and the old parent, which
+        // This object may have something to construct or to run, and the old parent, which
         // may keep it in its display list, won't be told about it anymore.
         for parent in [old_parent, parent].into_iter().flatten() {
             parent.invalidate_frame_construction();
-        }
-
-        // This object may bring clips with frame scripts to run to where a goto looks for them.
-        if let Some(parent) = parent {
             parent.invalidate_frame_scripts();
         }
 

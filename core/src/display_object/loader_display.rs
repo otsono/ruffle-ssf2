@@ -124,10 +124,13 @@ impl<'gc> TDisplayObject<'gc> for LoaderDisplay<'gc> {
             child.run_frame_scripts(context);
         }
 
-        self.base().set_frame_scripts_idle(
-            self.iter_render_list()
-                .all(|child| !child.may_have_frame_scripts_to_run()),
-        );
+        self.base()
+            .set_frame_scripts_idle(self.iter_render_list().all(|child| {
+                !child.may_have_frame_scripts_to_run()
+                    && child
+                        .parent()
+                        .is_some_and(|parent| DisplayObject::ptr_eq(parent, self.into()))
+            }));
     }
 
     fn may_have_frame_scripts_to_run(self) -> bool {

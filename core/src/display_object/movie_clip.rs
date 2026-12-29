@@ -2559,9 +2559,12 @@ impl<'gc> MovieClip<'gc> {
 
         !self.has_pending_script()
             && queued_goto.is_none()
-            && self
-                .iter_render_list()
-                .all(|child| !child.may_have_frame_scripts_to_run())
+            && self.iter_render_list().all(|child| {
+                !child.may_have_frame_scripts_to_run()
+                    && child
+                        .parent()
+                        .is_some_and(|parent| DisplayObject::ptr_eq(parent, self.into()))
+            })
     }
 
     fn can_construct_frame(self) -> bool {
