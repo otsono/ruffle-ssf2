@@ -486,6 +486,26 @@ impl<'gc> Avm2<'gc> {
             .retain(|x| x.upgrade(context.gc_context).is_some());
     }
 
+    /// Broadcast a default `Event` of the given type.
+    ///
+    /// The event object is only created if there is an object to dispatch it to.
+    pub fn broadcast_default_event(
+        context: &mut UpdateContext<'gc>,
+        event_type: &str,
+        on_type: ClassObject<'gc>,
+    ) {
+        let has_listeners = context
+            .avm2
+            .broadcast_list
+            .get(&*ruffle_wstr::from_utf8(event_type))
+            .is_some_and(|objects| objects.iter().any(|o| o.upgrade(context.gc()).is_some()));
+
+        if has_listeners {
+            let event = EventObject::bare_default_event(context, event_type);
+            Self::broadcast_event(context, event, on_type);
+        }
+    }
+
     pub fn lookup_class_for_character(
         activation: &mut Activation<'_, 'gc>,
         movie_clip: MovieClip<'gc>,
