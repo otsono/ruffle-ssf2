@@ -866,7 +866,16 @@ impl<'gc> MovieClip<'gc> {
     }
 
     pub fn set_last_queued_script_frame(self, frame: Option<FrameNumber>) {
-        self.0.last_queued_script_frame.set(frame);
+        let changed = self.0.last_queued_script_frame.replace(frame) != frame;
+        if changed && self.has_runnable_script() {
+            self.invalidate_frame_scripts();
+        }
+    }
+
+    /// Whether the pending script, if there is one, has yet to run on the queued frame.
+    fn has_runnable_script(self) -> bool {
+        self.has_pending_script()
+            && self.last_queued_script_frame() != Some(self.0.queued_script_frame.get())
     }
 
     pub fn set_programmatically_played(self) {
@@ -2557,10 +2566,11 @@ impl<'gc> MovieClip<'gc> {
     /// Whether another `run_frame_scripts` would do nothing for this clip and its children.
     fn has_no_frame_scripts_to_run(self) -> bool {
         // `run_local_frame_scripts` runs a pending script and a queued goto, and nothing else.
+        // A clip that stays on a frame keeps its script pending, but only runs it once.
         let queued_goto = self.0.queued_goto.take();
         self.0.queued_goto.set(queued_goto);
 
-        !self.has_pending_script()
+        !self.has_runnable_script()
             && queued_goto.is_none()
             && self.iter_render_list().all(|child| {
                 !child.may_have_frame_scripts_to_run()
