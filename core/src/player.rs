@@ -62,7 +62,9 @@ use crate::vminterface::Instantiator;
 use async_channel::Sender;
 use enumset::EnumSet;
 use fnv::FnvHashSet;
+use gc_arena::arena::CollectionPhase;
 use gc_arena::lock::GcRefLock;
+use gc_arena::metrics::Pacing;
 use gc_arena::{Collect, DynamicRootSet, Mutation, Rootable};
 use ruffle_common::duration::FloatDuration;
 use ruffle_macros::istr;
@@ -357,6 +359,9 @@ pub struct Player {
     rng: AvmRng,
 
     gc_arena: Rc<RefCell<GcArena>>,
+
+    /// Whether garbage has been collected since the player was created.
+    has_collected_garbage: bool,
 
     frame_rate: f64,
     forced_frame_rate: bool,
@@ -2421,10 +2426,42 @@ impl Player {
         });
         self.update_mouse_state(EnumSet::empty(), false, &mut false);
 
-        // GC
-        self.gc_arena.borrow_mut().collect_debt();
+        self.collect_garbage();
 
         rval
+    }
+
+    /// Does garbage collection work that is due, spreading a large amount of it over several calls.
+    ///
+    /// While a collection is under way, the work due grows with the number of objects allocated.
+    fn collect_garbage(&mut self) {
+        /// The debt that is always paid at once. An allocated object adds a debt of 1.
+        const MIN_DEBT: f64 = 2000.0;
+        /// The part of a larger debt that is paid in one call. The debt left can't grow without
+        /// bound, because the part paid grows with it.
+        const DEBT_RATIO: f64 = 1.0 / 16.0;
+
+        let mut arena = self.gc_arena.borrow_mut();
+        if !self.has_collected_garbage {
+            // Loading the globals allocates many objects. Don't spread the collection that goes
+            // through them over the first frames.
+            self.has_collected_garbage = true;
+            arena.collect_debt();
+            return;
+        }
+
+        let debt = arena.metrics().allocation_debt();
+        let mut put_off = (debt - (debt * DEBT_RATIO).max(MIN_DEBT)).max(0.0);
+
+        arena.metrics().adjust_debt(-put_off);
+        arena.collect_debt();
+        if arena.collection_phase() == CollectionPhase::Sleeping {
+            // The objects that were allocated may be gone already. Keep no more debt than it takes
+            // to start the next collection right away.
+            put_off =
+                put_off.min(arena.metrics().total_gc_count() as f64 * Pacing::DEFAULT.sleep_factor);
+        }
+        arena.metrics().adjust_debt(put_off);
     }
 
     pub fn flush_shared_objects(&mut self) {
@@ -3156,6 +3193,7 @@ impl PlayerBuilder {
                 debug_ui: Default::default(),
 
                 // GC data
+                has_collected_garbage: false,
                 gc_arena: Rc::new(RefCell::new(GcArena::new(|gc_context| {
                     Self::create_gc_root(
                         gc_context,
@@ -3413,5 +3451,56 @@ mod frame_pacing_tests {
                 .chunks(2)
                 .all(|pair| pair == [0, 1])
         );
+    }
+}
+
+#[cfg(test)]
+mod garbage_collection_tests {
+    use super::*;
+    use gc_arena::Gc;
+
+    fn debt(player: &Player) -> f64 {
+        player.gc_arena.borrow().metrics().allocation_debt()
+    }
+
+    fn allocate_garbage(player: &Player, target_debt: f64) {
+        while debt(player) < target_debt {
+            player.gc_arena.borrow().mutate(|mc, _| {
+                for _ in 0..100 {
+                    Gc::new(mc, 0);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn large_debts_are_paid_over_several_calls() {
+        let player = PlayerBuilder::new().build();
+        let mut player = player.lock().unwrap();
+
+        // The first collection, after the globals are loaded.
+        assert!(debt(&player) > 10_000.0);
+        player.collect_garbage();
+        assert_eq!(debt(&player), 0.0);
+
+        allocate_garbage(&player, 1_000.0);
+        player.collect_garbage();
+        assert_eq!(debt(&player), 0.0);
+
+        allocate_garbage(&player, 500_000.0);
+        player.collect_garbage();
+        assert!(debt(&player) > 400_000.0);
+
+        let mut calls = 1;
+        while player.gc_arena.borrow().collection_phase() != CollectionPhase::Sleeping {
+            player.collect_garbage();
+            calls += 1;
+            assert!(calls < 100);
+        }
+
+        // The garbage is gone, and so is the debt that came from it.
+        let objects = player.gc_arena.borrow().metrics().total_gc_count();
+        assert!(objects < 200_000);
+        assert!(debt(&player) < objects as f64);
     }
 }
