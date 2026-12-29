@@ -391,7 +391,8 @@ impl<'gc> DisplayObjectBase<'gc> {
 
     /// Reset all properties that would be adjusted by a movie load.
     fn reset_for_movie_load(&self) {
-        let flags_to_keep = self.flags.get() & DisplayObjectFlags::LOCK_ROOT;
+        let flags_to_keep =
+            self.flags.get() & (DisplayObjectFlags::LOCK_ROOT | DisplayObjectFlags::IN_ORPHAN_LIST);
         self.flags.set(flags_to_keep | DisplayObjectFlags::VISIBLE);
     }
 
@@ -687,6 +688,14 @@ impl<'gc> DisplayObjectBase<'gc> {
 
     pub fn set_frame_constructed(&self, value: bool) {
         self.set_flag(DisplayObjectFlags::FRAME_CONSTRUCTED, value);
+    }
+
+    pub fn in_orphan_list(&self) -> bool {
+        self.contains_flag(DisplayObjectFlags::IN_ORPHAN_LIST)
+    }
+
+    pub fn set_in_orphan_list(&self, value: bool) {
+        self.set_flag(DisplayObjectFlags::IN_ORPHAN_LIST, value);
     }
 
     pub fn should_skip_next_enter_frame(&self) -> bool {
@@ -3169,6 +3178,9 @@ bitflags! {
         /// Whether `construct_frame` has nothing left to do for this object and its children.
         /// It's unset on an object and its ancestors whenever that may have changed.
         const FRAME_CONSTRUCTED       = 1 << 19;
+
+        /// Whether this object is in the list of the `OrphanManager`.
+        const IN_ORPHAN_LIST          = 1 << 20;
     }
 }
 

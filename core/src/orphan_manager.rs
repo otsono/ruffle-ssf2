@@ -49,13 +49,8 @@ impl<'gc> OrphanManager<'gc> {
         self.may_have_frame_scripts = true;
         self.needs_cleanup = true;
 
-        // Note: comparing pointers is correct because GcWeak keeps its allocation alive,
-        // so the pointers can't overlap by accident.
-        if self
-            .orphans
-            .iter()
-            .all(|d| !std::ptr::eq(d.as_ptr(), dobj.as_ptr()))
-        {
+        if !dobj.base().in_orphan_list() {
+            dobj.base().set_in_orphan_list(true);
             self.orphans_mut().push(dobj.downgrade());
         }
     }
@@ -145,7 +140,11 @@ impl<'gc> OrphanManager<'gc> {
     pub fn cleanup_dead_orphans(&mut self, mc: &Mutation<'gc>) {
         self.needs_cleanup = false;
         self.orphans_mut().retain(|d| {
-            if let Some(dobj) = valid_orphan(*d, mc) {
+            let Some(dobj) = d.upgrade(mc) else {
+                return false;
+            };
+
+            let keep = if dobj.parent().is_none() {
                 // All clips that become orphaned (have their parent removed, or start out with no parent)
                 // get added to the orphan list. However, there's a distinction between clips
                 // that are removed from a RemoveObject tag, and clips that are removed from ActionScript.
@@ -169,7 +168,11 @@ impl<'gc> OrphanManager<'gc> {
                 dobj.placed_by_avm2_script()
             } else {
                 false
+            };
+            if !keep {
+                dobj.base().set_in_orphan_list(false);
             }
+            keep
         });
     }
 }

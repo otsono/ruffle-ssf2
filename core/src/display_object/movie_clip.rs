@@ -360,7 +360,10 @@ impl<'gc> MovieClip<'gc> {
     }
 
     pub fn instantiate(self, mc: &Mutation<'gc>) -> Self {
-        Self(Gc::new(mc, (*self.0).clone()))
+        let clip = Self(Gc::new(mc, (*self.0).clone()));
+        // `self` can be the main timeline of a loaded movie, which can be an orphan.
+        clip.base().set_in_orphan_list(false);
+        clip
     }
 
     /// Replace the current MovieClipData with a completely new movie.
