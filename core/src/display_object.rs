@@ -2003,6 +2003,10 @@ pub trait TDisplayObject<'gc>:
         DisplayObjectBase::set_parent_ignoring_orphan_list(write, parent);
         let parent_removed = old_parent.is_some() && parent.is_none();
 
+        if old_parent.is_none() && parent.is_some() {
+            context.orphan_manager.mark_needs_cleanup();
+        }
+
         // This object may have something to construct or to run, and the old parent, which
         // may keep it in its display list, won't be told about it anymore.
         for parent in [old_parent, parent].into_iter().flatten() {
