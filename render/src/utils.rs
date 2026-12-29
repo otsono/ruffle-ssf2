@@ -217,7 +217,7 @@ fn decode_jpeg(
 
     // Decompress the alpha data (DEFLATE compression).
     if let Some(alpha_data) = alpha_data {
-        let alpha_data = decompress_zlib(alpha_data)?;
+        let alpha_data = decompress_zlib(alpha_data, decoded_data.len() / 3)?;
 
         if alpha_data.len() == decoded_data.len() / 3 {
             let rgba: Vec<_> = decoded_data
@@ -267,10 +267,21 @@ pub fn decode_define_bits_lossless(
 ) -> Result<Bitmap<'static>, Error> {
     validate_size(swf_tag.width.into(), swf_tag.height.into())?;
 
-    // Decompress the image data (DEFLATE compression).
-    let mut decoded_data = decompress_zlib(swf_tag.data.as_ref())?;
-
     let has_alpha = swf_tag.version == 2;
+
+    let width = usize::from(swf_tag.width);
+    let height = usize::from(swf_tag.height);
+    let expected_size = match swf_tag.format {
+        swf::BitmapFormat::Rgb15 => width.next_multiple_of(2) * height * 2,
+        swf::BitmapFormat::Rgb32 => width * height * 4,
+        swf::BitmapFormat::ColorMap8 { num_colors } => {
+            let palette_size = (usize::from(num_colors) + 1) * if has_alpha { 4 } else { 3 };
+            palette_size + width.next_multiple_of(4) * height
+        }
+    };
+
+    // Decompress the image data (DEFLATE compression).
+    let mut decoded_data = decompress_zlib(swf_tag.data.as_ref(), expected_size)?;
 
     // Swizzle/de-palettize the bitmap.
     let out_data = match swf_tag.format {
@@ -513,8 +524,14 @@ pub fn unmultiply_alpha_rgba(rgba: &mut [u8]) {
 }
 
 /// Decodes zlib-compressed data.
-fn decompress_zlib(data: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut out_data = Vec::new();
+///
+/// `expected_size` is only used to allocate the output at once. The data can have any size.
+fn decompress_zlib(data: &[u8], expected_size: usize) -> Result<Vec<u8>, Error> {
+    // Don't allocate more than the data could possibly decompress to.
+    const MAX_DEFLATE_RATIO: usize = 1032;
+    let capacity = expected_size.min(data.len().saturating_mul(MAX_DEFLATE_RATIO));
+
+    let mut out_data = Vec::with_capacity(capacity);
     let mut decoder = flate2::bufread::ZlibDecoder::new(data);
     decoder
         .read_to_end(&mut out_data)
