@@ -564,10 +564,6 @@ impl<'gc> TDisplayObject<'gc> for Avm2Button<'gc> {
         }
     }
 
-    fn is_frame_constructed(self) -> bool {
-        false
-    }
-
     fn run_frame_scripts(self, context: &mut UpdateContext<'gc>) {
         for state in self.all_state_children(self.0.weird_framescript_order.take()) {
             state.run_frame_scripts(context);

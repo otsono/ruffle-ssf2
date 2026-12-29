@@ -282,10 +282,6 @@ impl<'gc> TDisplayObject<'gc> for Text<'gc> {
         }
     }
 
-    fn is_frame_constructed(self) -> bool {
-        !self.movie().is_action_script_3() || self.object2().is_some()
-    }
-
     fn post_instantiation(
         self,
         context: &mut UpdateContext<'gc>,

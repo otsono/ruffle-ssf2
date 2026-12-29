@@ -219,7 +219,7 @@ fn run_frame_script_cleanup(context: &mut UpdateContext) {
         clip.set_has_pending_script(true);
         clip.set_last_queued_script_frame(None);
         clip.run_local_frame_scripts(context);
-        clip.frame_script_changed(context);
+        clip.note_pending_frame_script(context);
     }
 }
 

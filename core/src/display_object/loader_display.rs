@@ -115,10 +115,6 @@ impl<'gc> TDisplayObject<'gc> for LoaderDisplay<'gc> {
         }
     }
 
-    fn is_frame_constructed(self) -> bool {
-        false
-    }
-
     fn post_instantiation(
         self,
         context: &mut UpdateContext<'gc>,
