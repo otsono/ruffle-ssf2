@@ -2399,6 +2399,10 @@ impl<'gc> MovieClip<'gc> {
         use std::collections::hash_map::Entry;
 
         let mut queued_tags = self.0.queued_tags.borrow_mut();
+        if queued_tags.is_empty() {
+            return Vec::new();
+        }
+
         let mut unqueued: Vec<_> = queued_tags
             .iter_mut()
             .filter_map(|(d, q)| filter(q).map(|q| (*d, q)))
@@ -2676,9 +2680,12 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
             // PlaceObject tags execute at this time.
             // Note that this is NOT when constructors run; that happens later
             // after tags have executed.
-            let data = self.0.shared.get().swf_data.clone();
             let place_actions = self.unqueue_filtered(|q| q.unqueue_add());
+            if place_actions.is_empty() {
+                return;
+            }
 
+            let data = self.0.shared.get().swf_data.clone();
             for (_, tag) in place_actions {
                 let mut reader = data.read_from(tag.tag_start);
                 let QueuedTagAction::Place(version) = tag.tag_type else {
