@@ -1,6 +1,0 @@
-connect
-wrote first
-data: echo:first
-wrote second
-data: echo:second
-closed

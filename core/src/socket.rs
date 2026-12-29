@@ -396,24 +396,6 @@ impl<'gc> Sockets<'gc> {
         }
     }
 
-    /// Sends the data written to a socket since it was last flushed.
-    pub fn flush(&self, handle: SocketHandle) {
-        if let Some(socket) = self.sockets.get(handle) {
-            Self::flush_socket(socket);
-        }
-    }
-
-    fn flush_socket(socket: &Socket<'gc>) {
-        if let SocketKind::Avm2(target) = socket.target {
-            let data = std::mem::take(&mut *target.write_buffer());
-            if !data.is_empty()
-                && let Err(e) = socket.sender.borrow().try_send(data)
-            {
-                tracing::error!("Failed to send data to socket: {:?}", e);
-            }
-        }
-    }
-
     pub fn update_sockets(context: &mut UpdateContext<'gc>) {
         // Actions held back by the last update come first, and aren't held again.
         let held = std::mem::take(&mut context.sockets.held);
@@ -711,15 +693,6 @@ impl<'gc> Sockets<'gc> {
                         EventObject::server_socket_connect_event(&mut activation, target.into());
                     Avm2::dispatch_event(activation.context, event, server.into());
                 }
-            }
-        }
-    }
-
-    /// Sends what was written to connected sockets and not flushed yet.
-    pub fn flush_all(&self) {
-        for socket in self.sockets.values() {
-            if socket.connected.get() {
-                Self::flush_socket(socket);
             }
         }
     }
