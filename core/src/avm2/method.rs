@@ -98,11 +98,43 @@ impl<'gc> ParamConfig<'gc> {
 #[collect(no_drop)]
 pub struct Method<'gc>(Gc<'gc, MethodData<'gc>>);
 
+// The fields that every call reads come first, and `repr(C)` keeps them together,
+// so that a call touches as few cache lines as possible.
 #[derive(Collect)]
 #[collect(no_drop)]
+#[repr(C)]
 struct MethodData<'gc> {
+    method_kind: MethodKind<'gc>,
+
+    /// The frame size declared by the ABC method body, or `None` if this method
+    /// has no body.
+    #[collect(require_static)]
+    frame_size: Option<FrameSize>,
+
+    /// The flags of the ABC method.
+    #[collect(require_static)]
+    flags: AbcMethodFlags,
+
+    /// Whether or not this method substitutes Undefined for missing arguments.
+    ///
+    /// This is true when the method is a free-standing function and none of the
+    /// declared arguments have a type or a default value.
+    is_unchecked: bool,
+
+    /// Whether or not this method was declared as a free-standing function.
+    ///
+    /// A free-standing function corresponds to the `Function` trait type, and
+    /// is instantiated with the `newfunction` opcode.
+    is_function: bool,
+
     /// The translation unit this function was defined in.
     txunit: TranslationUnit<'gc>,
+
+    /// The class that this method is bound to.
+    association: OnceLock<MethodAssociation<'gc>>,
+
+    /// The resolved signature and return type.
+    resolved_info: OnceLock<ResolvedMethodInfo<'gc>>,
 
     /// The underlying ABC file of the above translation unit.
     #[collect(require_static)]
@@ -114,17 +146,6 @@ struct MethodData<'gc> {
     /// The ABC method body this function uses.
     abc_method_body: Option<u32>,
 
-    /// The flags of the ABC method.
-    #[collect(require_static)]
-    flags: AbcMethodFlags,
-
-    /// The frame size declared by the ABC method body, or `None` if this method
-    /// has no body.
-    #[collect(require_static)]
-    frame_size: Option<FrameSize>,
-
-    method_kind: MethodKind<'gc>,
-
     /// The parameter signature of this method.
     signature: Vec<ParamConfig<'gc>>,
 
@@ -132,29 +153,11 @@ struct MethodData<'gc> {
     /// its return value.
     return_type: Option<Gc<'gc, Multiname<'gc>>>,
 
-    /// The resolved signature and return type.
-    resolved_info: OnceLock<ResolvedMethodInfo<'gc>>,
-
-    /// The class that this method is bound to.
-    association: OnceLock<MethodAssociation<'gc>>,
-
     /// Bound methods associated with this `Method`, by receiver.
     ///
     /// Like in avmplus, this keeps neither the bound methods nor their
     /// receivers alive.
     bound_methods: RefLock<HashMap<BoundMethodKey<'gc>, FunctionObjectWeak<'gc>>>,
-
-    /// Whether or not this method was declared as a free-standing function.
-    ///
-    /// A free-standing function corresponds to the `Function` trait type, and
-    /// is instantiated with the `newfunction` opcode.
-    is_function: bool,
-
-    /// Whether or not this method substitutes Undefined for missing arguments.
-    ///
-    /// This is true when the method is a free-standing function and none of the
-    /// declared arguments have a type or a default value.
-    is_unchecked: bool,
 }
 
 /// The number of values that a call to a bytecode method needs on the AVM stack.
