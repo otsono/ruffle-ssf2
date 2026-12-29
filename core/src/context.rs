@@ -229,17 +229,6 @@ pub struct UpdateContext<'gc> {
     /// If we are not doing frame processing, then this is `FramePhase::Enter`.
     pub frame_phase: &'gc mut FramePhase,
 
-    /// Whether a frame script may be waiting to run.
-    ///
-    /// A goto runs the frame scripts of the whole stage, and most of the time there
-    /// are none to run. This is set whenever a clip may have gotten a frame script
-    /// to run, so that a goto can skip walking the display list when it's unset.
-    pub frame_scripts_pending: &'gc mut bool,
-
-    /// How many times `frame_scripts_pending` was set. A goto that has run the
-    /// frame scripts only unsets it if this didn't change in the meantime.
-    pub frame_scripts_noted: &'gc mut u32,
-
     /// Manager of in-progress media streams.
     pub stream_manager: &'gc mut StreamManager<'gc>,
 
@@ -275,12 +264,6 @@ impl<'gc> HasStringContext<'gc> for UpdateContext<'gc> {
 
 /// Convenience methods for controlling audio.
 impl<'gc> UpdateContext<'gc> {
-    /// Makes the next goto run frame scripts: something may have one to run.
-    pub fn note_frame_scripts_pending(&mut self) {
-        *self.frame_scripts_pending = true;
-        *self.frame_scripts_noted = self.frame_scripts_noted.wrapping_add(1);
-    }
-
     pub fn global_sound_transform(&self) -> &SoundTransform {
         self.audio_manager.global_sound_transform()
     }

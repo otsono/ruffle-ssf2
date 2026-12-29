@@ -850,20 +850,6 @@ impl<'gc> MovieClip<'gc> {
         self.0.has_pending_script.set(value);
     }
 
-    /// Records that a goto has to run frame scripts, if this clip has one to run.
-    ///
-    /// This must be called after any change that could give this clip a frame
-    /// script to run.
-    pub fn note_pending_frame_script(self, context: &mut UpdateContext<'gc>) {
-        let frame = self.0.queued_script_frame.get();
-        if self.has_pending_script()
-            && self.last_queued_script_frame() != Some(frame)
-            && self.has_frame_script(frame)
-        {
-            context.note_frame_scripts_pending();
-        }
-    }
-
     pub fn last_queued_script_frame(self) -> Option<FrameNumber> {
         self.0.last_queued_script_frame.get()
     }
@@ -957,8 +943,6 @@ impl<'gc> MovieClip<'gc> {
                 // the current frame, the goto is properly queued.
 
                 self.0.queued_goto.set(Some(goto_info));
-                // Running frame scripts also runs queued gotos.
-                context.note_frame_scripts_pending();
 
                 // In SWFv9, the goto doesn't run a nested frame, so if we have
                 // a frame script on that frame, add ourselves to the frame
@@ -1538,7 +1522,6 @@ impl<'gc> MovieClip<'gc> {
             // in the meantime, it should absolutely run again.
             self.set_last_queued_script_frame(None);
         }
-        self.note_pending_frame_script(context);
     }
 
     /// Instantiate a given child object on the timeline at a given depth.
@@ -2209,8 +2192,6 @@ impl<'gc> MovieClip<'gc> {
         } else if frame_scripts.len() > index {
             frame_scripts[index] = None;
         }
-        drop(frame_scripts);
-        self.note_pending_frame_script(context);
     }
 
     /// Handle a RemoveObject tag when running a goto action.
@@ -2533,7 +2514,6 @@ impl<'gc> MovieClip<'gc> {
 
                     self.0
                         .set_flag(MovieClipFlags::EXECUTING_AVM2_FRAME_SCRIPT, false);
-                    self.note_pending_frame_script(context);
                 }
             }
         }
@@ -2554,10 +2534,9 @@ impl<'gc> MovieClip<'gc> {
         }
     }
 
-    fn check_has_pending_script(self, context: &mut UpdateContext<'gc>) {
+    fn check_has_pending_script(self) {
         let has_pending_script = self.has_frame_script(self.0.current_frame.get());
         self.set_has_pending_script(has_pending_script);
-        self.note_pending_frame_script(context);
     }
 }
 
@@ -2686,7 +2665,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
         if *context.frame_phase == FramePhase::Construct {
             // Check for frame-scripts before starting the frame-script phase,
             // to differentiate the pre-existing scripts from those introduced during frame-script phase.
-            self.check_has_pending_script(context);
+            self.check_has_pending_script();
         }
     }
 
@@ -2812,7 +2791,6 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
         unlock!(write, MovieClipData, object2).set(Some(to));
         if self.parent().is_none() {
             context.orphan_manager.add_orphan_obj(self.into());
-            context.note_frame_scripts_pending();
         }
     }
 

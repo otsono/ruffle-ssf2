@@ -143,7 +143,6 @@ pub fn run_inner_goto_frame<'gc>(
     // already ran on this frame.
     for clip in std::mem::take(&mut context.frame_script_cleanup_queue) {
         clip.set_last_queued_script_frame(None);
-        clip.note_pending_frame_script(context);
     }
 
     // Note - we do *not* call `enter_frame` or dispatch an `enterFrame` event
@@ -156,24 +155,13 @@ pub fn run_inner_goto_frame<'gc>(
     broadcast_frame_constructed(context);
 
     *context.frame_phase = FramePhase::FrameScripts;
-    // Most gotos leave no frame script to run, so don't walk the display list for those.
-    if *context.frame_scripts_pending || !removed_frame_scripts.is_empty() {
-        let noted = *context.frame_scripts_noted;
+    stage.run_frame_scripts(context);
+    OrphanManager::each_orphan_obj(context, |orphan, context| {
+        orphan.run_frame_scripts(context);
+    });
 
-        stage.run_frame_scripts(context);
-        OrphanManager::each_orphan_obj(context, |orphan, context| {
-            orphan.run_frame_scripts(context);
-        });
-
-        for child in removed_frame_scripts {
-            child.run_frame_scripts(context);
-        }
-
-        // Everything that had a script to run has run it. If a script that ran here gave
-        // another clip one, that clip may have been passed already, so the next goto looks again.
-        if *context.frame_scripts_noted == noted {
-            *context.frame_scripts_pending = false;
-        }
+    for child in removed_frame_scripts {
+        child.run_frame_scripts(context);
     }
 
     *context.frame_phase = FramePhase::Exit;
@@ -219,7 +207,6 @@ fn run_frame_script_cleanup(context: &mut UpdateContext) {
         clip.set_has_pending_script(true);
         clip.set_last_queued_script_frame(None);
         clip.run_local_frame_scripts(context);
-        clip.note_pending_frame_script(context);
     }
 }
 
