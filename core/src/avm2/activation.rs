@@ -343,11 +343,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         callee: Option<FunctionObject<'gc>>,
         caller_dxns: Option<AvmString<'gc>>,
     ) -> Result<(), Error<'gc>> {
-        let body = method
-            .body()
-            .expect("Cannot execute non-native method without body");
-
-        let num_locals = body.num_locals as usize;
+        let num_locals = method
+            .frame_size()
+            .expect("Cannot execute non-native method without body")
+            .num_locals as usize;
 
         self.outer = outer;
         self.caller_domain = Some(outer.domain());

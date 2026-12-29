@@ -46,10 +46,10 @@ impl<'gc> Stack<'gc> {
     /// Returns a slice of stack data for the specified method
     pub fn get_frame_for_method(&self, method: Method<'gc>) -> StackFrame<'_, 'gc> {
         // Calculate the frame size
-        let body = method
-            .body()
+        let frame_size = method
+            .frame_size()
             .expect("Cannot execute non-native method without body");
-        let frame_size = body.max_stack as usize + body.num_locals as usize;
+        let frame_size = frame_size.max_stack as usize + frame_size.num_locals as usize;
 
         self.get_frame(frame_size)
     }

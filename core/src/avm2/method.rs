@@ -114,6 +114,15 @@ struct MethodData<'gc> {
     /// The ABC method body this function uses.
     abc_method_body: Option<u32>,
 
+    /// The flags of the ABC method.
+    #[collect(require_static)]
+    flags: AbcMethodFlags,
+
+    /// The frame size declared by the ABC method body, or `None` if this method
+    /// has no body.
+    #[collect(require_static)]
+    frame_size: Option<FrameSize>,
+
     method_kind: MethodKind<'gc>,
 
     /// The parameter signature of this method.
@@ -146,6 +155,13 @@ struct MethodData<'gc> {
     /// This is true when the method is a free-standing function and none of the
     /// declared arguments have a type or a default value.
     is_unchecked: bool,
+}
+
+/// The number of values that a call to a bytecode method needs on the AVM stack.
+#[derive(Clone, Copy)]
+pub struct FrameSize {
+    pub max_stack: u32,
+    pub num_locals: u32,
 }
 
 /// Identifies the receiver of a bound method without keeping it alive.
@@ -208,6 +224,12 @@ impl<'gc> Method<'gc> {
         let return_type = txunit.pool_multiname_static_any(activation, method.return_type)?;
 
         let abc_method_body = method.body.map(|b| b.0);
+        let frame_size = abc_method_body
+            .and_then(|b| abc.method_bodies.get(b as usize))
+            .map(|body| FrameSize {
+                max_stack: body.max_stack,
+                num_locals: body.num_locals,
+            });
 
         let mut all_params_unchecked = true;
         for param in &signature {
@@ -252,6 +274,8 @@ impl<'gc> Method<'gc> {
                 abc: txunit.abc(),
                 abc_method: abc_method.0,
                 abc_method_body,
+                flags: method.flags,
+                frame_size,
                 method_kind,
                 signature,
                 return_type,
@@ -297,6 +321,12 @@ impl<'gc> Method<'gc> {
         } else {
             None
         }
+    }
+
+    /// Get the frame size declared by the method body, or `None` if this method
+    /// has no body.
+    pub fn frame_size(self) -> Option<FrameSize> {
+        self.0.frame_size
     }
 
     #[inline]
@@ -386,20 +416,20 @@ impl<'gc> Method<'gc> {
     ///
     /// Variadic methods shove excess parameters into a final register.
     pub fn is_variadic(self) -> bool {
-        self.method()
+        self.0
             .flags
             .intersects(AbcMethodFlags::NEED_ARGUMENTS | AbcMethodFlags::NEED_REST)
     }
 
     /// Check if this method needs `arguments`.
     pub fn needs_arguments_object(self) -> bool {
-        self.method().flags.contains(AbcMethodFlags::NEED_ARGUMENTS)
+        self.0.flags.contains(AbcMethodFlags::NEED_ARGUMENTS)
     }
 
     /// Check if this method sets the default XML namespace (uses dxns/dxnslate opcodes).
     /// Methods with this flag are allowed to use the dxns and dxnslate opcodes.
     pub fn sets_dxns(self) -> bool {
-        self.method().flags.contains(AbcMethodFlags::SET_DXNS)
+        self.0.flags.contains(AbcMethodFlags::SET_DXNS)
     }
 
     pub fn method_kind(&self) -> &MethodKind<'gc> {

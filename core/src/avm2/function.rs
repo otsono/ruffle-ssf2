@@ -308,7 +308,7 @@ pub fn exec<'gc>(
             native_method(&mut activation, receiver, args)
         }
         MethodKind::Bytecode { .. } => {
-            if method.body().is_none() {
+            if method.frame_size().is_none() {
                 return Err(make_error_1001(activation, method));
             }
 
