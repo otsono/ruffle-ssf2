@@ -35,6 +35,8 @@ env:
 
 jobs:
   changes:
+    # Maintainers can add this label to a PR to save CI resources.
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci-paused') }}
     name: Paths filter
     runs-on: ubuntu-24.04
     outputs:
@@ -63,11 +65,12 @@ jobs:
       matrix:
         rust_version: [stable]
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm, macos-26]
-        include:
-          - rust_version: nightly
-            os: ubuntu-24.04
-          - rust_version: beta
-            os: ubuntu-24.04
+        # Test nightly and beta only on master.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[
+            { "rust_version": "nightly", "os": "ubuntu-24.04" },
+            { "rust_version": "beta", "os": "ubuntu-24.04" }
+          ]') }}
 
     steps:
       - uses: actions/checkout@v7
@@ -296,6 +299,21 @@ jobs:
         if: always()
         run: $COVERAGE_SCRIPT raise_warnings "target/diff-cover/report.json"
 
+  known-failures:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true' && github.event_name == 'pull_request'
+    name: Compare known failures with Flash Player
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # For PRs, GitHub checks out a temporary merge of the PR into the
+          # base branch. We need its first parent (the base) to compare with.
+          fetch-depth: 2
+
+      - name: Compare outputs of known failures
+        run: ./.github/scripts/known_failures.py HEAD^1 HEAD
+
   dependencies:
     needs: changes
     if: needs.changes.outputs.should_run == 'true'
@@ -342,11 +360,6 @@ jobs:
       matrix:
         rust_version: [stable]
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm, macos-26]
-        include:
-          - rust_version: nightly
-            os: ubuntu-24.04
-          - rust_version: beta
-            os: ubuntu-24.04
 
     steps:
       - name: No-op

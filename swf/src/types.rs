@@ -374,6 +374,9 @@ pub enum Filter {
 
 #[derive(Default, Clone, Copy, Debug, Eq, FromPrimitive, PartialEq, Enum)]
 pub enum BlendMode {
+    // TODO: SWF tags accept both 0 and 1 as normal, but AVM1's blendMode
+    // setter accepts only 1 (see avm1/blend_mode_values), so Flash Player's
+    // own value is likely 1. Consider making this 1 (and writing 1).
     #[default]
     Normal = 0,
     Layer = 2,
@@ -1374,19 +1377,27 @@ impl<'a> EditText<'a> {
     }
 
     #[inline]
-    pub fn with_font_id(mut self, font_id: CharacterId, height: Twips) -> Self {
-        self.flags |= EditTextFlag::HAS_FONT;
-        self.flags -= EditTextFlag::HAS_FONT_CLASS;
-        self.font_id = font_id;
-        self.height = height;
-        self
+    pub fn with_font_id(self, font_id: CharacterId, height: Twips) -> Self {
+        self.with_font_id_and_class(Some(font_id), None, height)
     }
 
     #[inline]
-    pub fn with_font_class(mut self, font_class: &'a SwfStr, height: Twips) -> Self {
-        self.flags |= EditTextFlag::HAS_FONT_CLASS;
-        self.flags -= EditTextFlag::HAS_FONT;
-        self.font_class = font_class;
+    pub fn with_font_class(self, font_class: &'a SwfStr, height: Twips) -> Self {
+        self.with_font_id_and_class(None, Some(font_class), height)
+    }
+
+    #[inline]
+    pub fn with_font_id_and_class(
+        mut self,
+        font_id: Option<CharacterId>,
+        font_class: Option<&'a SwfStr>,
+        height: Twips,
+    ) -> Self {
+        self.flags.set(EditTextFlag::HAS_FONT, font_id.is_some());
+        self.flags
+            .set(EditTextFlag::HAS_FONT_CLASS, font_class.is_some());
+        self.font_id = font_id.unwrap_or_default();
+        self.font_class = font_class.unwrap_or_default();
         self.height = height;
         self
     }

@@ -5,6 +5,13 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+    paths:
+      - 'swf/**'
+      - 'fuzz/**'
+      - 'tools/fuzzer/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/quick_fuzz.yml'
   workflow_dispatch:
 
 concurrency:
@@ -13,6 +20,8 @@ concurrency:
 
 jobs:
   fuzz:
+    # Maintainers can add this label to a PR to save CI resources.
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci-paused') }}
     name: Quick Fuzz ${{ matrix.target }} / ${{ matrix.fuzzer }}
     runs-on: ubuntu-24.04
     strategy:

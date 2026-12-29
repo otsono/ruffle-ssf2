@@ -58,7 +58,7 @@ version = "0.8.0"
 [workspace.dependencies]
 aes = "0.9.4"
 anyhow = "1.0"
-approx = "0.5.1"
+approx = "0.7.2"
 async-channel = "2.5.0"
 bitflags = "2.12.1"
 bitstream-io = "4.10.0"
@@ -70,10 +70,10 @@ chrono = { version = "0.4.44", default-features = false }
 clap = { version = "4.6.1", features = ["derive"] }
 clap_complete = "4.6"
 cpal = "0.16.0"
-egui = "0.38.0"
-egui-wgpu = "0.38.0"
-egui-winit = "0.38.0"
-egui_extras = { version = "0.38.0", default-features = false }
+egui = "0.38.1"
+egui-wgpu = "0.38.1"
+egui-winit = "0.38.1"
+egui_extras = { version = "0.38.1", default-features = false }
 encoding_rs = "0.8.35"
 enum-map = "2.7.3"
 flate2 = "1.1.9"
@@ -87,7 +87,7 @@ image = { version = "0.25.10", default-features = false }
 indexmap = "2.13.0"
 indicatif = "0.18"
 js-sys = "0.3.97"
-jxr = "0.5.3"
+jxr = "0.6.1"
 libtest-mimic = "0.8.2"
 log = "0.4"
 lzma-rs = "0.3.0"
@@ -102,7 +102,7 @@ proc-macro2 = "1.0.106"
 quick-xml = "0.41.0"
 quote = "1.0.45"
 rand = { version = "0.10.1", default-features = false }
-rascal = "0.3.5"
+rascal = "0.3.7"
 rayon = "1.12.0"
 regex = "1.12.3"
 regress = { git = "https://github.com/ruffle-rs/regras3", rev = "1500b967d66515c35bd79e35bf2ff3197a7cd4c4" }

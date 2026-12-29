@@ -518,7 +518,10 @@ fn draw<'gc>(
 
     let mut blend_mode = BlendMode::Normal;
     if let Some(value) = args.get(3) {
-        if let Some(mode) = value.as_blend_mode() {
+        if let Some(mode) = value
+            .as_blend_mode(activation.context.player_version)
+            .and_then(|mode| mode.try_into().ok())
+        {
             blend_mode = mode;
         } else {
             tracing::error!("Unknown blend mode {value:?}");
@@ -1011,11 +1014,7 @@ fn copy_pixels<'gc>(
         .get(istr!("y"), activation)?
         .coerce_to_f64(activation)? as i32;
 
-    let merge_alpha = if args.len() >= 6 {
-        Some(args.get_bool(activation, 5))
-    } else {
-        None
-    };
+    let merge_alpha = args.get_bool(activation, 5);
 
     // TODO: This needs testing, the method seems to do _something_ with a disposed BMD
     // It doesn't error out, but it's also not taking the regular `copy_pixels` path...
@@ -1042,7 +1041,7 @@ fn copy_pixels<'gc>(
             (dest_x, dest_y),
             alpha_bitmap,
             (alpha_x, alpha_y),
-            merge_alpha.unwrap_or(true),
+            merge_alpha,
         );
     } else {
         operations::copy_pixels(
@@ -1051,9 +1050,7 @@ fn copy_pixels<'gc>(
             src_bitmap,
             (src_min_x, src_min_y, src_width, src_height),
             (dest_x, dest_y),
-            // Despite what the docs claim, mergeAlpa appears to be treated as 'false'
-            // when no 'alphaBitmap' is specified (e.g. only 3 args are passed)
-            merge_alpha.unwrap_or(false),
+            merge_alpha,
         );
     }
 

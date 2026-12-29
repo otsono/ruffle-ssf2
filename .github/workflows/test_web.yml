@@ -13,6 +13,8 @@ concurrency:
 
 jobs:
   changes:
+    # Maintainers can add this label to a PR to save CI resources.
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci-paused') }}
     name: Paths filter
     runs-on: ubuntu-24.04
     outputs:
@@ -35,7 +37,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node_version: [ "24", "26" ]
+        # PRs test only the version used for releases and browser tests, to save
+        # concurrent jobs. The older one matters only for building Ruffle with
+        # it and rarely breaks on its own, so testing it on master is enough.
+        node_version: &node_versions ${{ fromJSON(github.event_name == 'pull_request' && '["26"]' || '["24", "26"]') }}
         os: [ ubuntu-24.04, windows-2025 ]
 
     steps:
@@ -197,7 +202,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        node_version: [ "24", "26" ]
+        node_version: *node_versions
         os: [ ubuntu-24.04, windows-2025 ]
 
     steps:
