@@ -109,9 +109,23 @@ impl<'gc> TDisplayObject<'gc> for LoaderDisplay<'gc> {
     }
 
     fn construct_frame(self, context: &mut UpdateContext<'gc>) {
+        // Nothing changed here since the children were last constructed.
+        if self.base().frame_constructed() {
+            return;
+        }
+
         for child in self.iter_render_list() {
             child.construct_frame(context);
         }
+
+        // Let the next `construct_frame` skip this object if its children have nothing left to construct.
+        self.base()
+            .set_frame_constructed(self.iter_render_list().all(|child| {
+                !child.may_need_frame_construction()
+                    && child
+                        .parent()
+                        .is_some_and(|parent| DisplayObject::ptr_eq(parent, self.into()))
+            }));
     }
 
     fn run_frame_scripts(self, context: &mut UpdateContext<'gc>) {
@@ -138,8 +152,7 @@ impl<'gc> TDisplayObject<'gc> for LoaderDisplay<'gc> {
     }
 
     fn may_need_frame_construction(self) -> bool {
-        // Loaders don't keep track of this.
-        true
+        !self.base().frame_constructed()
     }
 
     fn post_instantiation(

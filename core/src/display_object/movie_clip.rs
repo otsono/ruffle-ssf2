@@ -390,6 +390,9 @@ impl<'gc> MovieClip<'gc> {
             "Called replace_movie on a clip with LoaderInfo set"
         );
 
+        // This resets the flags below, which the ancestors rely on.
+        self.invalidate_frame_construction();
+        self.invalidate_frame_scripts();
         write.base.base.reset_for_movie_load();
         write.base.base.set_is_root(is_root);
 
