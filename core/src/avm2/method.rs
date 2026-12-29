@@ -370,12 +370,18 @@ impl<'gc> Method<'gc> {
     }
 
     /// Resolve the classes used in this method's signature and return type.
-    #[inline(never)]
+    #[inline]
     pub fn resolve_info(self, activation: &mut Activation<'_, 'gc>) -> Result<(), Error<'gc>> {
         if self.0.resolved_info.get().is_some() {
             return Ok(());
         }
 
+        self.resolve_info_slow(activation)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn resolve_info_slow(self, activation: &mut Activation<'_, 'gc>) -> Result<(), Error<'gc>> {
         let param_config = resolve_param_config(activation, self.signature())?;
         let return_type = resolve_return_type(activation, self.return_type())?;
 
