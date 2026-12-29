@@ -29,7 +29,7 @@ use crate::bitmap::bitmap_data::{BitmapData, ChannelOptions, ThresholdOperation}
 use crate::bitmap::bitmap_data::{BitmapDataDrawError, IBitmapDrawable};
 use crate::bitmap::is_size_valid;
 use crate::bitmap::operations::{self, EncodeOptions};
-use crate::character::{Character, CompressedBitmap};
+use crate::character::{BitmapCharacter, Character};
 use crate::ecma_conversions::round_to_even;
 use crate::swf::BlendMode;
 use image::ImageError;
@@ -89,7 +89,7 @@ fn get_point_x_y<'gc>(
 /// class named by `name`.
 pub fn fill_bitmap_data_from_symbol<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    bd: &CompressedBitmap,
+    bd: &BitmapCharacter<'gc>,
 ) -> BitmapData<'gc> {
     let bitmap = bd.decode().expect("Failed to decode BitmapData");
     BitmapData::new_with_pixels(
@@ -128,7 +128,7 @@ pub fn init<'gc>(
 
     let new_bitmap_data = if let Some(Character::Bitmap(bitmap)) = character {
         // Instantiating BitmapData from an Animate-style bitmap asset
-        fill_bitmap_data_from_symbol(activation, bitmap.compressed())
+        fill_bitmap_data_from_symbol(activation, &bitmap)
     } else {
         if character.is_some() {
             //TODO: Determine if mismatched symbols will still work as a

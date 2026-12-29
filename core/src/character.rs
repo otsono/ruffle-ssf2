@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
 use crate::backend::audio::SoundHandle;
 use crate::binary_data::BinaryData;
@@ -40,6 +40,10 @@ pub struct BitmapCharacter<'gc> {
     /// A lazily constructed GPU handle, used when performing fills with this bitmap
     #[collect(require_static)]
     handle: OnceCell<BitmapHandle>,
+    /// The decoded bitmap, while a `Bitmap` display object is being constructed from it.
+    /// Its `BitmapData` subclass needs the same pixels again.
+    #[collect(require_static)]
+    decoded: RefCell<Option<RenderBitmap<'static>>>,
     /// The bitmap class set by `SymbolClass` - this is used when we instantaite
     /// a `Bitmap` displayobject.
     avm2_class: Lock<BitmapClass<'gc>>,
@@ -50,12 +54,29 @@ impl<'gc> BitmapCharacter<'gc> {
         Self {
             compressed,
             handle: OnceCell::default(),
+            decoded: RefCell::default(),
             avm2_class: Lock::new(BitmapClass::NoSubclass),
         }
     }
 
     pub fn compressed(&self) -> &CompressedBitmap {
         &self.compressed
+    }
+
+    /// Decodes this bitmap, or takes it if it was kept by `keep_decoded`.
+    pub fn decode(&self) -> Result<RenderBitmap<'static>, RenderError> {
+        if let Some(decoded) = self.decoded.take() {
+            return Ok(decoded);
+        }
+        self.compressed.decode()
+    }
+
+    pub fn keep_decoded(&self, decoded: RenderBitmap<'static>) {
+        self.decoded.replace(Some(decoded));
+    }
+
+    pub fn discard_decoded(&self) {
+        self.decoded.take();
     }
 
     pub fn avm2_class(&self) -> BitmapClass<'gc> {

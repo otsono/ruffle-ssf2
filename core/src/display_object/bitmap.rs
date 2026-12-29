@@ -8,6 +8,7 @@ use crate::avm2::{
     StageObject as Avm2StageObject,
 };
 use crate::bitmap::bitmap_data::{BitmapData, Color};
+use crate::character::Character;
 use crate::context::{RenderContext, UpdateContext};
 use crate::display_object::{
     BoundsMode, DisplayObjectBase, DisplayObjectPtr, DisplayObjectWeak, TDisplayObject,
@@ -182,7 +183,7 @@ impl<'gc> Bitmap<'gc> {
     pub fn new(
         mc: &Mutation<'gc>,
         id: CharacterId,
-        bitmap: ruffle_render::bitmap::Bitmap,
+        bitmap: &ruffle_render::bitmap::Bitmap,
         movie: SwfMovie<'gc>,
     ) -> Self {
         let width = bitmap.width();
@@ -194,7 +195,7 @@ impl<'gc> Bitmap<'gc> {
                 "Bitmap objects can only be constructed from RGB or RGBA source bitmaps"
             ),
         };
-        let pixels = Color::from_bitmap(&bitmap);
+        let pixels = Color::from_bitmap(bitmap);
         let bitmap_data = BitmapData::new_with_pixels(mc, width, height, transparency, pixels);
 
         let smoothing = true;
@@ -387,6 +388,15 @@ impl<'gc> TDisplayObject<'gc> for Bitmap<'gc> {
                         err,
                         "Error running AVM2 construction for bitmap data",
                     );
+                }
+
+                // The constructor doesn't use the decoded bitmap if it throws before `super()`.
+                if self.avm2_bitmapdata_class().is_some()
+                    && let Some(library) =
+                        activation.context.library.library_for_movie(self.movie())
+                    && let Some(Character::Bitmap(character)) = library.character_by_id(self.id())
+                {
+                    character.discard_decoded();
                 }
 
                 self.set_bitmap_data(activation.context, bitmap_data_obj.get_bitmap_data());

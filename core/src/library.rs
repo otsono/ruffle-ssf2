@@ -2,7 +2,7 @@ use crate::avm1::{PropertyMap as Avm1PropertyMap, PropertyMap};
 use crate::avm2::{Class as Avm2Class, Domain as Avm2Domain};
 use crate::backend::audio::SoundHandle;
 use crate::character::Character;
-use crate::display_object::{Bitmap, DisplayObject, Graphic, MorphShape, Text};
+use crate::display_object::{Bitmap, BitmapClass, DisplayObject, Graphic, MorphShape, Text};
 use crate::font::{Font, FontDescriptor, FontLike, FontQuery, FontType};
 use crate::string::AvmString;
 use crate::tag_utils::{SwfMovie, SwfSlice};
@@ -242,10 +242,13 @@ impl<'gc> MovieLibrary<'gc> {
         match character {
             Character::Bitmap(bitmap) => {
                 let avm2_class = bitmap.avm2_class();
-                let bitmap = bitmap.compressed().decode().unwrap();
-                let bitmap = Bitmap::new(mc, id, bitmap, self.swf);
-                bitmap.set_avm2_bitmapdata_class(mc, avm2_class);
-                Some(bitmap.instantiate(mc).into())
+                let decoded = bitmap.compressed().decode().unwrap();
+                let instance = Bitmap::new(mc, id, &decoded, self.swf);
+                if matches!(avm2_class, BitmapClass::BitmapData(_)) {
+                    bitmap.keep_decoded(decoded);
+                }
+                instance.set_avm2_bitmapdata_class(mc, avm2_class);
+                Some(instance.instantiate(mc).into())
             }
             Character::EditText(edit_text) => Some(edit_text.instantiate(mc).into()),
             Character::Graphic(graphic) => Some(graphic.instantiate(mc).into()),
