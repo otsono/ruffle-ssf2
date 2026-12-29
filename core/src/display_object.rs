@@ -6,7 +6,7 @@ use crate::avm2::{
     Multiname as Avm2Multiname, Object as Avm2Object, StageObject as Avm2StageObject, TObject as _,
     Value as Avm2Value,
 };
-use crate::context::{RenderContext, UpdateContext};
+use crate::context::{RenderContext, UpdateContext, UseBitmapCache};
 use crate::drawing::Drawing;
 use crate::fixed16_math::Fixed16Ext;
 use crate::string::{AvmString, WString};
@@ -1000,7 +1000,12 @@ pub fn render_base<'gc>(
         None
     };
 
-    let cache_info = if context.use_bitmap_cache && this.is_bitmap_cached() {
+    let use_bitmap_cache = match context.use_bitmap_cache {
+        UseBitmapCache::Never => false,
+        UseBitmapCache::WithFilters => !this.filters().is_empty(),
+        UseBitmapCache::Always => true,
+    };
+    let cache_info = if use_bitmap_cache && this.is_bitmap_cached() {
         let mut cache_info: Option<DrawCacheInfo> = None;
         let base_transform = context.transform_stack.transform();
         let bounds: Rectangle<Twips> = this.render_bounds_with_transform(
@@ -1116,7 +1121,7 @@ pub fn render_base<'gc>(
                 transform_stack: &mut transform_stack,
                 is_offscreen: true,
                 snapped_strokes: context.snapped_strokes,
-                use_bitmap_cache: true,
+                use_bitmap_cache: UseBitmapCache::Always,
                 stage: context.stage,
                 player_runtime: context.player_runtime,
             };

@@ -25,7 +25,7 @@ use crate::backend::{
 use crate::compatibility_rules::CompatibilityRules;
 use crate::compatibility_rules::UrlRewriteStage;
 use crate::config::{Letterbox, NetworkingAccessMode};
-use crate::context::{ActionQueue, ActionType, RenderContext, UpdateContext};
+use crate::context::{ActionQueue, ActionType, RenderContext, UpdateContext, UseBitmapCache};
 use crate::context_menu::{
     BuiltInItemFlags, ContextMenuCallback, ContextMenuItem, ContextMenuState,
 };
@@ -2137,7 +2137,7 @@ impl Player {
                 transform_stack: &mut this.transform_stack,
                 is_offscreen: false,
                 snapped_strokes: false,
-                use_bitmap_cache: true,
+                use_bitmap_cache: UseBitmapCache::Always,
                 stage,
                 player_runtime: this.player_runtime,
             };

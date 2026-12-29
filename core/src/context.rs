@@ -573,6 +573,14 @@ impl Default for ActionQueue<'_> {
     }
 }
 
+/// Which of the objects that can be cached as a bitmap are drawn from their cache.
+#[derive(Clone, Copy)]
+pub enum UseBitmapCache {
+    Never,
+    WithFilters,
+    Always,
+}
+
 /// Shared data used during rendering.
 /// `Player` creates this when it renders a frame and passes it down to display objects.
 ///
@@ -604,7 +612,7 @@ pub struct RenderContext<'a, 'gc> {
     pub is_offscreen: bool,
 
     /// Whether to use cacheAsBitmap, vs drawing everything explicitly
-    pub use_bitmap_cache: bool,
+    pub use_bitmap_cache: UseBitmapCache,
 
     /// Whether strokes are drawn like Flash Player draws them to a bitmap:
     /// with their outline on quarters of a pixel.

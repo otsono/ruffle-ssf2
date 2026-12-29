@@ -7,7 +7,7 @@ use crate::bitmap::bitmap_data::{
     LehmerRng, ThresholdOperation,
 };
 use crate::bitmap::turbulence::Turbulence;
-use crate::context::{RenderContext, UpdateContext};
+use crate::context::{RenderContext, UpdateContext, UseBitmapCache};
 use crate::display_object::{RenderOptions, TDisplayObject};
 use gc_arena::Mutation;
 use image::codecs::jpeg::JpegEncoder;
@@ -1899,7 +1899,12 @@ pub fn draw<'gc>(
         // either (1) update caches for regular draws with this temporary
         // quality, or (2) draw cached bitmaps with the regular quality.
         // TODO Support CAB draw with different quality and remove this param.
-        use_bitmap_cache: context.stage.quality() == quality,
+        // Only filters need it: `cacheAsBitmap` doesn't change what is drawn.
+        use_bitmap_cache: if context.stage.quality() == quality {
+            UseBitmapCache::WithFilters
+        } else {
+            UseBitmapCache::Never
+        },
         stage: context.stage,
         player_runtime: context.avm2.player_runtime,
     };
