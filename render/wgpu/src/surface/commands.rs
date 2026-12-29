@@ -99,7 +99,8 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
         // DirectX does support drawing lines, but it's very inconsistent.
         // With MSAA, lines have 1.4px thickness, which makes them too thick.
         // Without MSAA, lines have 1px thickness, but their placement is sometimes off.
-        let emulate_lines = descriptors.backend == Backend::Dx12;
+        // A line would only be as wide as a sample if there are several in a pixel.
+        let emulate_lines = descriptors.backend == Backend::Dx12 || supersample > 1;
 
         Self {
             descriptors,
