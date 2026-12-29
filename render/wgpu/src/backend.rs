@@ -855,31 +855,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                 height: extent.height * SUPERSAMPLE,
                 depth_or_array_layers: 1,
             };
-            // Start from the current contents of the bitmap.
-            let samples = self
-                .descriptors
-                .device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: create_debug_label!("Supersampled bitmap").as_deref(),
-                    size: samples_extent,
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    view_formats: &[format],
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                });
-            run_downsample_pipeline(
-                &self.descriptors,
-                format,
-                &samples.create_view(&Default::default()),
-                &texture.texture.create_view(&Default::default()),
-                true,
-                &mut self.active_frame.command_encoder,
-            );
-
             let surface = Surface::new(
                 &self.descriptors,
                 quality,
@@ -892,7 +867,8 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                 .profiler
                 .scope("Offscreen commands", &mut self.active_frame.command_encoder);
             let drawn = surface.draw_commands(
-                RenderTargetMode::FreshWithTexture(samples),
+                // Start from the current contents of the bitmap.
+                RenderTargetMode::FreshWithUpsampled(texture.view.clone()),
                 &self.descriptors,
                 &self.meshes,
                 commands,
@@ -1348,6 +1324,9 @@ pub enum RenderTargetMode {
     // This is used in `render_offscreen`, as we need to blend with the previous
     // contents of our `BitmapData` texture
     FreshWithTexture(wgpu::Texture),
+    // Construct a new frame buffer that holds 4x4 samples per pixel,
+    // and start from the contents of the given texture, which holds one.
+    FreshWithUpsampled(wgpu::TextureView),
     // Use the provided texture as our frame buffer, and clear it with the given color.
     ExistingWithColor(wgpu::Texture, wgpu::Color),
 }
@@ -1356,7 +1335,7 @@ impl RenderTargetMode {
     pub fn color(&self) -> Option<wgpu::Color> {
         match self {
             RenderTargetMode::FreshWithColor(color) => Some(*color),
-            RenderTargetMode::FreshWithTexture(_) => None,
+            RenderTargetMode::FreshWithTexture(_) | RenderTargetMode::FreshWithUpsampled(_) => None,
             RenderTargetMode::ExistingWithColor(_, color) => Some(*color),
         }
     }

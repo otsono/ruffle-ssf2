@@ -2,7 +2,7 @@ use crate::backend::RenderTargetMode;
 use crate::buffer_pool::{AlwaysCompatible, PoolEntry, TexturePool};
 use crate::descriptors::Descriptors;
 use crate::globals::Globals;
-use crate::utils::run_copy_pipeline;
+use crate::utils::{run_copy_pipeline, run_downsample_pipeline};
 use std::cell::OnceCell;
 use std::sync::Arc;
 
@@ -321,6 +321,17 @@ impl CommandTarget {
                     size,
                 );
             }
+        }
+
+        if let RenderTargetMode::FreshWithUpsampled(texture_view) = &render_target_mode {
+            run_downsample_pipeline(
+                descriptors,
+                format,
+                frame_buffer.view(),
+                texture_view,
+                true,
+                encoder,
+            );
         }
 
         Self {
