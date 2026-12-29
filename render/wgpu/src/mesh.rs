@@ -44,12 +44,14 @@ impl PendingDraw {
         descriptors: &Descriptors,
         uniform_buffer: &wgpu::Buffer,
         gradients: &[CommonGradient],
+        vertices_offset: wgpu::BufferAddress,
     ) -> Draw {
         Draw {
             draw_type: self
                 .draw_type
                 .finish(descriptors, uniform_buffer, gradients),
-            vertices: self.vertices,
+            vertices: (self.vertices.start + vertices_offset)
+                ..(self.vertices.end + vertices_offset),
             indices: self.index_offset..(self.index_offset + self.num_indices),
             mask_indices: self.index_offset..(self.index_offset + self.num_mask_indices),
         }

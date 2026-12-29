@@ -338,20 +338,46 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             create_debug_label!("Shape {} uniforms", shape_id),
             wgpu::BufferUsages::UNIFORM,
         );
-        let vertex_buffer = vertex_buffer.finish(
-            &self.descriptors.device,
-            create_debug_label!("Shape {} vertices", shape_id),
-            wgpu::BufferUsages::VERTEX,
-        );
-        let index_buffer = index_buffer.finish(
-            &self.descriptors.device,
-            create_debug_label!("Shape {} indices", shape_id),
-            wgpu::BufferUsages::INDEX,
-        );
+        // wgpu does work for every buffer that exists in each render pass,
+        // and a movie can have many shapes, so put both in one if possible.
+        let shared_buffer_offset = if self.descriptors.supports_shared_index_buffers {
+            index_buffer.append(&vertex_buffer).ok()
+        } else {
+            None
+        };
+        let (vertex_buffer, index_buffer) = if shared_buffer_offset.is_some() {
+            let buffer = index_buffer.finish(
+                &self.descriptors.device,
+                create_debug_label!("Shape {} indices and vertices", shape_id),
+                wgpu::BufferUsages::INDEX | wgpu::BufferUsages::VERTEX,
+            );
+            (buffer.clone(), buffer)
+        } else {
+            (
+                vertex_buffer.finish(
+                    &self.descriptors.device,
+                    create_debug_label!("Shape {} vertices", shape_id),
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                index_buffer.finish(
+                    &self.descriptors.device,
+                    create_debug_label!("Shape {} indices", shape_id),
+                    wgpu::BufferUsages::INDEX,
+                ),
+            )
+        };
+        let vertices_offset = shared_buffer_offset.unwrap_or(0);
 
         let draws = draws
             .into_iter()
-            .map(|d| d.finish(&self.descriptors, &uniform_buffer, &gradients))
+            .map(|d| {
+                d.finish(
+                    &self.descriptors,
+                    &uniform_buffer,
+                    &gradients,
+                    vertices_offset,
+                )
+            })
             .collect();
 
         Mesh {

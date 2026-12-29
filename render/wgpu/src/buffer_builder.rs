@@ -59,6 +59,11 @@ impl BufferBuilder {
         Ok((start_pos as wgpu::BufferAddress)..(self.inner.len() as wgpu::BufferAddress))
     }
 
+    /// Appends everything in another builder, and returns where it starts.
+    pub fn append(&mut self, other: &Self) -> Result<wgpu::BufferAddress, BufferFull> {
+        self.add(&other.inner).map(|range| range.start)
+    }
+
     pub fn finish(
         self,
         device: &wgpu::Device,

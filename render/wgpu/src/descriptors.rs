@@ -16,6 +16,8 @@ pub struct Descriptors {
     pub device: wgpu::Device,
     pub limits: wgpu::Limits,
     pub backend: Backend,
+    /// Whether a buffer with indices can also be used for something else.
+    pub supports_shared_index_buffers: bool,
     pub queue: wgpu::Queue,
     pub bitmap_samplers: BitmapSamplers,
     pub bind_layouts: BindLayouts,
@@ -47,6 +49,10 @@ impl Descriptors {
         let quad = Quad::new(&device);
         let filters = Filters::new(&device);
         let backend = adapter.get_info().backend;
+        let supports_shared_index_buffers = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::UNRESTRICTED_INDEX_BUFFER);
 
         Self {
             wgpu_instance: instance,
@@ -54,6 +60,7 @@ impl Descriptors {
             device,
             limits,
             backend,
+            supports_shared_index_buffers,
             queue,
             bitmap_samplers,
             bind_layouts,
