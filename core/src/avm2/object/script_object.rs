@@ -417,8 +417,10 @@ pub fn get_dynamic_property<'gc>(
     // https://github.com/adobe/avmplus/blob/858d034a3bd3a54d9b70909386435cf4aec81d21/core/ScriptObject.cpp#L195-L199
     let key = maybe_int_property(local_name);
 
+    let key_hash = DynamicMap::<_, Value<'gc>>::hash_key(&key);
+
     if let Some(values) = local_values {
-        let value = values.get(&key);
+        let value = values.get_with_hash(key_hash, &key);
 
         if let Some(value) = value {
             return Ok(Some(value.value));
@@ -431,7 +433,7 @@ pub fn get_dynamic_property<'gc>(
         // First search dynamic properties
         let obj = this_proto.base();
         let values = obj.values();
-        let value = values.get(&key);
+        let value = values.get_with_hash(key_hash, &key);
 
         if let Some(value) = value {
             return Ok(Some(value.value));

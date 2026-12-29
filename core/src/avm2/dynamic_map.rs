@@ -34,8 +34,6 @@ pub enum DynamicKey<'gc> {
 #[collect(no_drop)]
 pub struct DynamicMap<K, V> {
     table: HashTable<(K, DynamicProperty<V>)>,
-    #[collect(require_static)]
-    hasher: FnvBuildHasher,
     // The last index that was given back to flash
     #[collect(require_static)]
     public_index: Cell<usize>,
@@ -51,27 +49,31 @@ impl<K: Eq + Hash, V> Default for DynamicMap<K, V> {
 }
 
 impl<K: Eq + Hash, V> DynamicMap<K, V> {
-    fn hash_key(&self, key: &K) -> u64 {
-        self.hasher.hash_one(key)
+    /// The hash of a key, which is the same for every map.
+    pub fn hash_key(key: &K) -> u64 {
+        FnvBuildHasher::default().hash_one(key)
     }
 
     pub fn new() -> Self {
         Self {
             table: HashTable::new(),
-            hasher: FnvBuildHasher::default(),
             public_index: Cell::new(0),
             real_index: Cell::new(0),
         }
     }
 
     pub fn get(&self, key: &K) -> Option<&DynamicProperty<V>> {
-        let hash = self.hash_key(key);
+        self.get_with_hash(Self::hash_key(key), key)
+    }
 
+    /// Like `get`, but takes the result of `hash_key` for this key, so that it
+    /// can be reused when looking for the same key in several maps.
+    pub fn get_with_hash(&self, hash: u64, key: &K) -> Option<&DynamicProperty<V>> {
         self.table.find(hash, |(k, _)| k == key).map(|(_, v)| v)
     }
 
     pub fn contains_key(&self, key: &K) -> bool {
-        let hash = self.hash_key(key);
+        let hash = Self::hash_key(key);
 
         self.table.find(hash, |(k, _)| k == key).is_some()
     }
@@ -114,11 +116,11 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
     }
 
     pub fn insert(&mut self, key: K, new_value: V) {
-        let hash = self.hash_key(&key);
+        let hash = Self::hash_key(&key);
 
         match self
             .table
-            .entry(hash, |(k, _)| *k == key, |(k, _)| self.hasher.hash_one(k))
+            .entry(hash, |(k, _)| *k == key, |(k, _)| Self::hash_key(k))
         {
             Entry::Occupied(mut occupied) => {
                 // NOTE: When inserting a new value into an already-occupied entry,
@@ -138,7 +140,7 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
     }
 
     pub fn remove(&mut self, key: &K) -> Option<DynamicProperty<V>> {
-        let hash = self.hash_key(key);
+        let hash = Self::hash_key(key);
 
         match self.table.find_entry(hash, |(k, _)| k == key) {
             Ok(occupied) => Some(occupied.remove().0.1),
@@ -220,7 +222,7 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
     }
 
     pub fn set_enumerable(&mut self, key: &K, enumerable: bool) {
-        let hash = self.hash_key(key);
+        let hash = Self::hash_key(key);
 
         if let Some((_, prop)) = self.table.find_mut(hash, |(k, _)| k == key) {
             prop.enumerable = enumerable;
