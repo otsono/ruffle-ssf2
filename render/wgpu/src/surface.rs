@@ -21,7 +21,7 @@ use ruffle_render::commands::CommandList;
 use ruffle_render::pixel_bender_support::{ImageInputTexture, PixelBenderShaderArgument};
 use ruffle_render::quality::StageQuality;
 use std::sync::Arc;
-use target::CommandTarget;
+use target::{CommandTarget, reusable_size};
 use tracing::instrument;
 use wgpu_profiler::Scope;
 
@@ -131,17 +131,6 @@ impl Surface {
         layer: LayerRef,
         texture_pool: &'encoder mut TexturePool,
     ) -> CommandTarget {
-        let target = CommandTarget::new_supersampled(
-            descriptors,
-            texture_pool,
-            self.size,
-            self.format,
-            self.sample_count,
-            self.supersample,
-            render_target_mode,
-            draw_encoder,
-        );
-
         let mut mask_state = MaskState::empty();
         let chunks = chunk_blends(
             commands,
@@ -151,10 +140,35 @@ impl Surface {
             draw_encoder,
             meshes,
             self.quality,
-            target.width(),
-            target.height(),
+            self.size.width,
+            self.size.height,
             self.supersample,
             texture_pool,
+        );
+
+        // A stencil buffer is much slower to create than a color texture, and it has to be of
+        // the same size. So if there is one, use a size that is likely to be needed again.
+        // The whole texture of the other targets is read, and shader blends draw to all of it.
+        let needs_reusable_size = matches!(
+            render_target_mode,
+            RenderTargetMode::FreshWithUpsampled(_) | RenderTargetMode::ExistingWithColor(..)
+        ) && chunks.iter().any(Chunk::needs_stencil)
+            && !chunks.iter().any(Chunk::is_shader_blend);
+        let attachment_size = if needs_reusable_size {
+            reusable_size(self.size, &descriptors.limits)
+        } else {
+            self.size
+        };
+        let target = CommandTarget::new_supersampled(
+            descriptors,
+            texture_pool,
+            self.size,
+            attachment_size,
+            self.format,
+            self.sample_count,
+            self.supersample,
+            render_target_mode,
+            draw_encoder,
         );
 
         for chunk in chunks {
@@ -189,6 +203,7 @@ impl Surface {
                             ..Default::default()
                         },
                     );
+                    target.restrict_to_drawn_area(&mut render_pass);
                     render_pass.set_bind_group(0, target.globals().bind_group(), &[]);
                     render_pass.set_bind_group(1, &chunk_buffers.bind_group, &[]);
                     let mut renderer = CommandRenderer::new(
@@ -310,6 +325,7 @@ impl Surface {
                             },
                             ..Default::default()
                         });
+                    target.restrict_to_drawn_area(&mut render_pass);
                     render_pass.set_bind_group(0, target.globals().bind_group(), &[]);
 
                     if needs_stencil {
@@ -345,7 +361,7 @@ impl Surface {
         // If nothing happened, ensure it's cleared so we don't operate on garbage data
         target.ensure_cleared(draw_encoder);
 
-        target
+        target.finish(draw_encoder)
     }
 
     pub fn quality(&self) -> StageQuality {

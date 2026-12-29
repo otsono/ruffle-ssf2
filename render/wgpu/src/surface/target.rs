@@ -6,6 +6,27 @@ use crate::utils::{run_copy_pipeline, run_downsample_pipeline};
 use std::cell::OnceCell;
 use std::sync::Arc;
 
+/// Rounds the size of an area up so that areas of similar sizes can share textures.
+pub fn reusable_size(size: wgpu::Extent3d, limits: &wgpu::Limits) -> wgpu::Extent3d {
+    const MIN: u32 = 64;
+
+    let round_up = |length: u32| {
+        let power_of_two = length.next_power_of_two();
+        let between = power_of_two / 4 * 3;
+        let rounded = if length <= between {
+            between
+        } else {
+            power_of_two
+        };
+        rounded.max(MIN).min(limits.max_texture_dimension_2d)
+    };
+    wgpu::Extent3d {
+        width: round_up(size.width),
+        height: round_up(size.height),
+        depth_or_array_layers: size.depth_or_array_layers,
+    }
+}
+
 #[derive(Debug)]
 pub struct ResolveBuffer {
     texture: PoolOrArcTexture,
@@ -56,7 +77,6 @@ impl ResolveBuffer {
 #[derive(Debug)]
 pub struct FrameBuffer {
     texture: PoolOrArcTexture,
-    size: wgpu::Extent3d,
 }
 
 #[derive(Debug, PartialEq)]
@@ -97,17 +117,15 @@ impl FrameBuffer {
 
         Self {
             texture: PoolOrArcTexture::Pool(texture),
-            size,
         }
     }
 
-    pub fn new_manual(texture: wgpu::Texture, size: wgpu::Extent3d) -> Self {
+    pub fn new_manual(texture: wgpu::Texture) -> Self {
         Self {
             texture: PoolOrArcTexture::Manual((
                 texture.clone(),
                 texture.create_view(&Default::default()),
             )),
-            size,
         }
     }
 
@@ -127,10 +145,6 @@ impl FrameBuffer {
 
     pub fn take_texture(self) -> PoolOrArcTexture {
         self.texture
-    }
-
-    pub fn size(&self) -> wgpu::Extent3d {
-        self.size
     }
 }
 
@@ -195,7 +209,10 @@ pub struct CommandTarget {
     resolve_buffer: Option<ResolveBuffer>,
     depth: OnceCell<StencilBuffer>,
     globals: Arc<Globals>,
+    /// The size of the area that is drawn to.
     size: wgpu::Extent3d,
+    /// The size of the textures that are drawn to, which may be larger than that area.
+    attachment_size: wgpu::Extent3d,
     format: wgpu::TextureFormat,
     sample_count: u32,
     color_needs_clear: OnceCell<bool>,
@@ -216,6 +233,7 @@ impl CommandTarget {
             descriptors,
             pool,
             size,
+            size,
             format,
             sample_count,
             1,
@@ -225,11 +243,16 @@ impl CommandTarget {
     }
 
     /// Creates a target that holds `supersample` x `supersample` texels per drawn pixel.
+    ///
+    /// If `attachment_size` is larger than `size`, every render pass that draws to this
+    /// target has to call [`Self::restrict_to_drawn_area`], and [`Self::finish`] has to
+    /// be called at the end.
     #[expect(clippy::too_many_arguments)]
     pub fn new_supersampled(
         descriptors: &Descriptors,
         pool: &mut TexturePool,
         size: wgpu::Extent3d,
+        attachment_size: wgpu::Extent3d,
         format: wgpu::TextureFormat,
         sample_count: u32,
         supersample: u32,
@@ -247,7 +270,7 @@ impl CommandTarget {
             FrameBuffer::new(
                 descriptors,
                 sample_count,
-                size,
+                attachment_size,
                 format,
                 if sample_count > 1 {
                     wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -261,36 +284,35 @@ impl CommandTarget {
             )
         };
 
-        let (frame_buffer, resolve_buffer) =
-            if let RenderTargetMode::ExistingWithColor(texture, _) = &render_target_mode {
-                if sample_count > 1 {
-                    (
-                        make_pooled_frame_buffer(),
-                        Some(ResolveBuffer::new_manual(texture.clone())),
-                    )
-                } else {
-                    (
-                        FrameBuffer::new_manual(texture.clone(), texture.size()),
-                        None,
-                    )
-                }
-            } else if sample_count > 1 {
+        let (frame_buffer, resolve_buffer) = if let RenderTargetMode::ExistingWithColor(texture, _) =
+            &render_target_mode
+            && attachment_size == size
+        {
+            if sample_count > 1 {
                 (
                     make_pooled_frame_buffer(),
-                    Some(ResolveBuffer::new(
-                        descriptors,
-                        size,
-                        format,
-                        wgpu::TextureUsages::COPY_SRC
-                            | wgpu::TextureUsages::COPY_DST
-                            | wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        pool,
-                    )),
+                    Some(ResolveBuffer::new_manual(texture.clone())),
                 )
             } else {
-                (make_pooled_frame_buffer(), None)
-            };
+                (FrameBuffer::new_manual(texture.clone()), None)
+            }
+        } else if sample_count > 1 {
+            (
+                make_pooled_frame_buffer(),
+                Some(ResolveBuffer::new(
+                    descriptors,
+                    attachment_size,
+                    format,
+                    wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    pool,
+                )),
+            )
+        } else {
+            (make_pooled_frame_buffer(), None)
+        };
 
         if let RenderTargetMode::FreshWithTexture(texture) = &render_target_mode {
             if let Some(resolve_buffer) = &resolve_buffer {
@@ -341,6 +363,7 @@ impl CommandTarget {
             depth: OnceCell::new(),
             globals,
             size,
+            attachment_size,
             format,
             sample_count,
             color_needs_clear: OnceCell::new(),
@@ -354,6 +377,35 @@ impl CommandTarget {
 
     pub fn height(&self) -> u32 {
         self.size.height
+    }
+
+    /// Keeps a render pass within the area that is drawn to.
+    pub fn restrict_to_drawn_area(&self, render_pass: &mut wgpu::RenderPass<'_>) {
+        if self.attachment_size != self.size {
+            let wgpu::Extent3d { width, height, .. } = self.size;
+            render_pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+            render_pass.set_scissor_rect(0, 0, width, height);
+        }
+    }
+
+    /// Copies what was drawn to the texture that it was meant for,
+    /// if that couldn't be drawn to because of its size.
+    pub fn finish(mut self, encoder: &mut wgpu::CommandEncoder) -> Self {
+        if self.attachment_size != self.size
+            && let RenderTargetMode::ExistingWithColor(texture, _) = &self.render_target_mode
+        {
+            encoder.copy_texture_to_texture(
+                self.color_texture().as_image_copy(),
+                texture.as_image_copy(),
+                self.size,
+            );
+            self.frame_buffer = FrameBuffer::new_manual(texture.clone());
+            self.resolve_buffer = None;
+            self.depth = OnceCell::new();
+            self.sample_count = 1;
+            self.attachment_size = self.size;
+        }
+        self
     }
 
     pub fn ensure_cleared(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -409,9 +461,9 @@ impl CommandTarget {
         pool: &mut TexturePool,
     ) -> Option<wgpu::RenderPassDepthStencilAttachment<'_>> {
         let new_buffer = self.depth.get().is_none();
-        let stencil = self
-            .depth
-            .get_or_init(|| StencilBuffer::new(descriptors, self.sample_count, self.size, pool));
+        let stencil = self.depth.get_or_init(|| {
+            StencilBuffer::new(descriptors, self.sample_count, self.attachment_size, pool)
+        });
         Some(wgpu::RenderPassDepthStencilAttachment {
             view: stencil.view(),
             depth_ops: None,
@@ -461,7 +513,7 @@ impl CommandTarget {
                 origin: Default::default(),
                 aspect: Default::default(),
             },
-            self.frame_buffer.size(),
+            self.size,
         );
         blend_buffer
     }

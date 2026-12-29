@@ -18,6 +18,26 @@ pub enum Chunk {
     },
 }
 
+impl Chunk {
+    pub fn needs_stencil(&self) -> bool {
+        match self {
+            Chunk::Draw { needs_stencil, .. } | Chunk::Blend { needs_stencil, .. } => {
+                *needs_stencil
+            }
+        }
+    }
+
+    pub fn is_shader_blend(&self) -> bool {
+        matches!(
+            self,
+            Chunk::Blend {
+                blend_mode: ChunkBlendMode::Shader(_),
+                ..
+            }
+        )
+    }
+}
+
 #[derive(Debug)]
 pub enum ChunkBlendMode {
     Complex(ComplexBlend),
