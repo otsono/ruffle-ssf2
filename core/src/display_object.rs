@@ -2006,8 +2006,8 @@ pub trait TDisplayObject<'gc>:
         // This object may have something to construct or to run, and the old parent, which
         // may keep it in its display list, won't be told about it anymore.
         for parent in [old_parent, parent].into_iter().flatten() {
-            parent.invalidate_frame_construction();
-            parent.invalidate_frame_scripts();
+            parent.invalidate_frame_construction(context);
+            parent.invalidate_frame_scripts(context);
         }
 
         if parent_removed {
@@ -2459,9 +2459,15 @@ pub trait TDisplayObject<'gc>:
     /// To be called when this object, or one of its children, may have a frame script
     /// to run again: makes the next `run_frame_scripts` reach it.
     #[no_dynamic]
-    fn invalidate_frame_scripts(self) {
+    fn invalidate_frame_scripts(self, context: &mut UpdateContext<'gc>) {
+        let mut top = self;
         for object in core::iter::successors(Some(self), |object| object.parent()) {
             object.base().set_frame_scripts_idle(false);
+            top = object;
+        }
+
+        if top.as_stage().is_none() {
+            context.orphan_manager.mark_may_have_frame_scripts();
         }
     }
 
@@ -2472,13 +2478,18 @@ pub trait TDisplayObject<'gc>:
 
     /// To be called when `construct_frame` may have something to do for this container again.
     #[no_dynamic]
-    fn invalidate_frame_construction(self) {
+    fn invalidate_frame_construction(self, context: &mut UpdateContext<'gc>) {
         // The flag is only set on clips whose children don't need anything
         // either, so a clip without it has no ancestor with it.
         let mut object = Some(self);
         while let Some(flagged) = object.filter(|object| object.base().frame_constructed()) {
             flagged.base().set_frame_constructed(false);
             object = flagged.parent();
+
+            // The stage never has the flag, so this is the top of an orphan.
+            if object.is_none() {
+                context.orphan_manager.mark_may_need_construction();
+            }
         }
     }
 

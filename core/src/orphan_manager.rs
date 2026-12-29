@@ -18,6 +18,16 @@ use std::rc::Rc;
 #[collect(no_drop)]
 pub struct OrphanManager<'gc> {
     orphans: Rc<Vec<DisplayObjectWeak<'gc>>>,
+
+    /// Whether `construct_frame` may have something to do for an orphan.
+    may_need_construction: bool,
+
+    /// Whether `run_frame_scripts` may have something to do for an orphan.
+    may_have_frame_scripts: bool,
+
+    /// How many calls to `construct_frames` and `run_frame_scripts` are visiting the orphans.
+    /// A goto in the code that they run has to visit the orphans that they didn't reach yet.
+    active_walks: u32,
 }
 
 impl<'gc> OrphanManager<'gc> {
@@ -31,6 +41,10 @@ impl<'gc> OrphanManager<'gc> {
     /// behavior. This should not be called manually - `movie_clip` will
     /// call it when necessary.
     pub fn add_orphan_obj(&mut self, dobj: DisplayObject<'gc>) {
+        // Until now, this object was not visited as an orphan.
+        self.may_need_construction = true;
+        self.may_have_frame_scripts = true;
+
         // Note: comparing pointers is correct because GcWeak keeps its allocation alive,
         // so the pointers can't overlap by accident.
         if self
@@ -40,6 +54,52 @@ impl<'gc> OrphanManager<'gc> {
         {
             self.orphans_mut().push(dobj.downgrade());
         }
+    }
+
+    /// To be called when an orphan, or an object under it, may have something to construct again.
+    pub fn mark_may_need_construction(&mut self) {
+        self.may_need_construction = true;
+    }
+
+    /// To be called when an orphan, or an object under it, may have a frame script to run again.
+    pub fn mark_may_have_frame_scripts(&mut self) {
+        self.may_have_frame_scripts = true;
+    }
+
+    /// Runs `construct_frame` for every orphan, unless none of them has anything to construct.
+    pub fn construct_frames(context: &mut UpdateContext<'gc>) {
+        // This is unset first, because the code that runs below may set it again.
+        let marked = std::mem::take(&mut context.orphan_manager.may_need_construction);
+        if !marked && context.orphan_manager.active_walks == 0 {
+            return;
+        }
+
+        let mut unfinished = false;
+        context.orphan_manager.active_walks += 1;
+        Self::each_orphan_obj(context, |orphan, context| {
+            orphan.construct_frame(context);
+            unfinished |= orphan.may_need_frame_construction();
+        });
+        context.orphan_manager.active_walks -= 1;
+        context.orphan_manager.may_need_construction |= unfinished;
+    }
+
+    /// Runs `run_frame_scripts` for every orphan, unless none of them has anything to run.
+    pub fn run_frame_scripts(context: &mut UpdateContext<'gc>) {
+        // This is unset first, because the code that runs below may set it again.
+        let marked = std::mem::take(&mut context.orphan_manager.may_have_frame_scripts);
+        if !marked && context.orphan_manager.active_walks == 0 {
+            return;
+        }
+
+        let mut unfinished = false;
+        context.orphan_manager.active_walks += 1;
+        Self::each_orphan_obj(context, |orphan, context| {
+            orphan.run_frame_scripts(context);
+            unfinished |= orphan.may_have_frame_scripts_to_run();
+        });
+        context.orphan_manager.active_walks -= 1;
+        context.orphan_manager.may_have_frame_scripts |= unfinished;
     }
 
     pub fn each_orphan_obj(
@@ -97,6 +157,9 @@ impl Default for OrphanManager<'_> {
     fn default() -> Self {
         Self {
             orphans: Rc::new(Vec::new()),
+            may_need_construction: false,
+            may_have_frame_scripts: false,
+            active_walks: 0,
         }
     }
 }

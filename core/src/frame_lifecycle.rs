@@ -84,16 +84,12 @@ pub fn run_all_phases_avm2(context: &mut UpdateContext<'_>) {
     stage.enter_frame(context);
 
     *context.frame_phase = FramePhase::Construct;
-    OrphanManager::each_orphan_obj(context, |orphan, context| {
-        orphan.construct_frame(context);
-    });
+    OrphanManager::construct_frames(context);
     stage.construct_frame(context);
     broadcast_frame_constructed(context);
 
     *context.frame_phase = FramePhase::FrameScripts;
-    OrphanManager::each_orphan_obj(context, |orphan, context| {
-        orphan.run_frame_scripts(context);
-    });
+    OrphanManager::run_frame_scripts(context);
     stage.run_frame_scripts(context);
     run_frame_script_cleanup(context);
 
@@ -142,23 +138,19 @@ pub fn run_inner_goto_frame<'gc>(
     // Instead, the nested frame runs them, even if a script was replaced after it
     // already ran on this frame.
     for clip in std::mem::take(&mut context.frame_script_cleanup_queue) {
-        clip.set_last_queued_script_frame(None);
+        clip.set_last_queued_script_frame(context, None);
     }
 
     // Note - we do *not* call `enter_frame` or dispatch an `enterFrame` event
 
     *context.frame_phase = FramePhase::Construct;
-    OrphanManager::each_orphan_obj(context, |orphan, context| {
-        orphan.construct_frame(context);
-    });
+    OrphanManager::construct_frames(context);
     stage.construct_frame(context);
     broadcast_frame_constructed(context);
 
     *context.frame_phase = FramePhase::FrameScripts;
     stage.run_frame_scripts(context);
-    OrphanManager::each_orphan_obj(context, |orphan, context| {
-        orphan.run_frame_scripts(context);
-    });
+    OrphanManager::run_frame_scripts(context);
 
     for child in removed_frame_scripts {
         child.run_frame_scripts(context);
@@ -204,8 +196,8 @@ pub fn broadcast_frame_exited(context: &mut UpdateContext) {
 /// each clip in the queue.
 fn run_frame_script_cleanup(context: &mut UpdateContext) {
     while let Some(clip) = context.frame_script_cleanup_queue.pop_front() {
-        clip.set_has_pending_script(true);
-        clip.set_last_queued_script_frame(None);
+        clip.set_has_pending_script(context, true);
+        clip.set_last_queued_script_frame(context, None);
         clip.run_local_frame_scripts(context);
     }
 }

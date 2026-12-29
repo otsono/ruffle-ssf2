@@ -391,8 +391,8 @@ impl<'gc> MovieClip<'gc> {
         );
 
         // This resets the flags below, which the ancestors rely on.
-        self.invalidate_frame_construction();
-        self.invalidate_frame_scripts();
+        self.invalidate_frame_construction(context);
+        self.invalidate_frame_scripts(context);
         write.base.base.reset_for_movie_load();
         write.base.base.set_is_root(is_root);
 
@@ -849,15 +849,15 @@ impl<'gc> MovieClip<'gc> {
         self.0.has_pending_script.get()
     }
 
-    pub fn set_has_pending_script(self, value: bool) {
+    pub fn set_has_pending_script(self, context: &mut UpdateContext<'gc>, value: bool) {
         let changed = self.0.has_pending_script.replace(value) != value;
         if changed {
             // `construct_frame` keeps this up to date, so once it has changed,
             // `construct_frame` has to visit this clip again.
-            self.invalidate_frame_construction();
+            self.invalidate_frame_construction(context);
         }
         if changed && value {
-            self.invalidate_frame_scripts();
+            self.invalidate_frame_scripts(context);
         }
     }
 
@@ -865,10 +865,14 @@ impl<'gc> MovieClip<'gc> {
         self.0.last_queued_script_frame.get()
     }
 
-    pub fn set_last_queued_script_frame(self, frame: Option<FrameNumber>) {
+    pub fn set_last_queued_script_frame(
+        self,
+        context: &mut UpdateContext<'gc>,
+        frame: Option<FrameNumber>,
+    ) {
         let changed = self.0.last_queued_script_frame.replace(frame) != frame;
         if changed && self.has_runnable_script() {
-            self.invalidate_frame_scripts();
+            self.invalidate_frame_scripts(context);
         }
     }
 
@@ -963,7 +967,7 @@ impl<'gc> MovieClip<'gc> {
                 // the current frame, the goto is properly queued.
 
                 self.0.queued_goto.set(Some(goto_info));
-                self.invalidate_frame_scripts();
+                self.invalidate_frame_scripts(context);
 
                 // In SWFv9, the goto doesn't run a nested frame, so if we have
                 // a frame script on that frame, add ourselves to the frame
@@ -1199,9 +1203,9 @@ impl<'gc> MovieClip<'gc> {
     }
 
     /// This sets the current frame of this MovieClip to a given number.
-    pub fn set_current_frame(self, current_frame: FrameNumber) {
+    pub fn set_current_frame(self, context: &mut UpdateContext<'gc>, current_frame: FrameNumber) {
         self.0.current_frame.set(current_frame);
-        self.invalidate_frame_construction();
+        self.invalidate_frame_construction(context);
     }
 
     /// The amount of frames loaded in this movieclip.
@@ -1542,10 +1546,10 @@ impl<'gc> MovieClip<'gc> {
             // We explicitly clear this variable since AS3 may later GOTO back
             // to the already-ran frame. Since the frame number *has* changed
             // in the meantime, it should absolutely run again.
-            self.set_last_queued_script_frame(None);
+            self.set_last_queued_script_frame(context, None);
         }
         // `construct_frame` works out whether the new frame has a script.
-        self.invalidate_frame_construction();
+        self.invalidate_frame_construction(context);
     }
 
     /// Instantiate a given child object on the timeline at a given depth.
@@ -1724,7 +1728,7 @@ impl<'gc> MovieClip<'gc> {
         self.0.stop_audio_stream(context);
 
         // Removing children runs code that can construct the frame before the goto is done.
-        self.invalidate_frame_construction();
+        self.invalidate_frame_construction(context);
 
         let is_rewind = if frame <= self.current_frame() {
             // Because we can only step forward, we have to start at frame 1
@@ -1935,7 +1939,7 @@ impl<'gc> MovieClip<'gc> {
                 self.movie().is_action_script_3(),
             );
         } else {
-            self.set_current_frame(clamped_frame);
+            self.set_current_frame(context, clamped_frame);
         }
 
         // Finally, run frames for children that are placed on this frame.
@@ -2212,15 +2216,15 @@ impl<'gc> MovieClip<'gc> {
                 } else {
                     // Ensure newly registered frame scripts are executed,
                     // even if the frame is repeated due to goto.
-                    self.set_last_queued_script_frame(None);
-                    self.set_has_pending_script(true);
+                    self.set_last_queued_script_frame(context, None);
+                    self.set_has_pending_script(context, true);
                 }
             }
         } else if frame_scripts.len() > index {
             frame_scripts[index] = None;
         }
         // `construct_frame` works out whether the current frame has a script.
-        self.invalidate_frame_construction();
+        self.invalidate_frame_construction(context);
     }
 
     /// Handle a RemoveObject tag when running a goto action.
@@ -2514,8 +2518,8 @@ impl<'gc> MovieClip<'gc> {
                 if is_fresh_frame && let Some(callable) = self.frame_script(frame_id) {
                     let callable = Avm2Value::from(callable);
 
-                    self.set_last_queued_script_frame(Some(frame_id));
-                    self.set_has_pending_script(false);
+                    self.set_last_queued_script_frame(context, Some(frame_id));
+                    self.set_has_pending_script(context, false);
                     self.0
                         .set_flag(MovieClipFlags::EXECUTING_AVM2_FRAME_SCRIPT, true);
 
@@ -2618,9 +2622,9 @@ impl<'gc> MovieClip<'gc> {
         }
     }
 
-    fn check_has_pending_script(self) {
+    fn check_has_pending_script(self, context: &mut UpdateContext<'gc>) {
         let has_pending_script = self.has_frame_script(self.0.current_frame.get());
-        self.set_has_pending_script(has_pending_script);
+        self.set_has_pending_script(context, has_pending_script);
     }
 }
 
@@ -2753,7 +2757,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
         if *context.frame_phase == FramePhase::Construct {
             // Check for frame-scripts before starting the frame-script phase,
             // to differentiate the pre-existing scripts from those introduced during frame-script phase.
-            self.check_has_pending_script();
+            self.check_has_pending_script(context);
 
             self.base()
                 .set_frame_constructed(self.has_nothing_to_construct());
