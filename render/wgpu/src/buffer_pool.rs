@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 type PoolInner<T> = Mutex<Vec<T>>;
 type Constructor<Type, Description> = Box<dyn Fn(&Descriptors, &Description) -> Type>;
 
-/// How many frames in a row a kind of texture can go unused before it's freed.
+/// How many frames in a row a kind of texture, or globals, can go unused before they're freed.
 const MAX_UNUSED_FRAMES: u32 = 60;
 
 #[derive(Debug)]
@@ -17,10 +17,16 @@ struct TextureKeyPool {
     unused_frames: u32,
 }
 
+#[derive(Debug)]
+struct CachedGlobals {
+    globals: Arc<Globals>,
+    unused_frames: u32,
+}
+
 #[derive(Debug, Default)]
 pub struct TexturePool {
     pools: FnvHashMap<TextureKey, TextureKeyPool>,
-    globals_cache: FnvHashMap<GlobalsKey, Arc<Globals>>,
+    globals_cache: FnvHashMap<GlobalsKey, CachedGlobals>,
 }
 
 impl TexturePool {
@@ -74,11 +80,15 @@ impl TexturePool {
         pool.pool.take(descriptors, AlwaysCompatible)
     }
 
-    /// To be called once per frame: frees the textures that haven't been used lately.
+    /// To be called once per frame: frees the textures and globals that haven't been used lately.
     pub fn end_frame(&mut self) {
         self.pools.retain(|_, pool| {
             pool.unused_frames += 1;
             pool.unused_frames <= MAX_UNUSED_FRAMES
+        });
+        self.globals_cache.retain(|_, cached| {
+            cached.unused_frames += 1;
+            cached.unused_frames <= MAX_UNUSED_FRAMES
         });
     }
 
@@ -89,22 +99,28 @@ impl TexturePool {
         viewport_height: u32,
         supersample: u32,
     ) -> Arc<Globals> {
-        self.globals_cache
+        let cached = self
+            .globals_cache
             .entry(GlobalsKey {
                 viewport_width,
                 viewport_height,
                 supersample,
             })
             .or_insert_with(|| {
-                Arc::new(Globals::new(
+                let globals = Arc::new(Globals::new(
                     &descriptors.device,
                     &descriptors.bind_layouts.globals,
                     viewport_width,
                     viewport_height,
                     supersample,
-                ))
-            })
-            .clone()
+                ));
+                CachedGlobals {
+                    globals,
+                    unused_frames: 0,
+                }
+            });
+        cached.unused_frames = 0;
+        cached.globals.clone()
     }
 }
 
