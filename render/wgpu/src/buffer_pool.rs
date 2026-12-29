@@ -8,9 +8,18 @@ use std::sync::{Arc, Mutex, Weak};
 type PoolInner<T> = Mutex<Vec<T>>;
 type Constructor<Type, Description> = Box<dyn Fn(&Descriptors, &Description) -> Type>;
 
+/// How many frames in a row a kind of texture can go unused before it's freed.
+const MAX_UNUSED_FRAMES: u32 = 60;
+
+#[derive(Debug)]
+struct TextureKeyPool {
+    pool: BufferPool<(wgpu::Texture, wgpu::TextureView), AlwaysCompatible>,
+    unused_frames: u32,
+}
+
 #[derive(Debug, Default)]
 pub struct TexturePool {
-    pools: FnvHashMap<TextureKey, BufferPool<(wgpu::Texture, wgpu::TextureView), AlwaysCompatible>>,
+    pools: FnvHashMap<TextureKey, TextureKeyPool>,
     globals_cache: FnvHashMap<GlobalsKey, Arc<Globals>>,
 }
 
@@ -42,7 +51,7 @@ impl TexturePool {
             } else {
                 None
             };
-            BufferPool::new(Box::new(move |descriptors, _description| {
+            let pool = BufferPool::new(Box::new(move |descriptors: &Descriptors, _: &_| {
                 let texture = descriptors.device.create_texture(&wgpu::TextureDescriptor {
                     label: label.as_deref(),
                     size,
@@ -55,9 +64,22 @@ impl TexturePool {
                 });
                 let view = texture.create_view(&Default::default());
                 (texture, view)
-            }))
+            }));
+            TextureKeyPool {
+                pool,
+                unused_frames: 0,
+            }
         });
-        pool.take(descriptors, AlwaysCompatible)
+        pool.unused_frames = 0;
+        pool.pool.take(descriptors, AlwaysCompatible)
+    }
+
+    /// To be called once per frame: frees the textures that haven't been used lately.
+    pub fn end_frame(&mut self) {
+        self.pools.retain(|_, pool| {
+            pool.unused_frames += 1;
+            pool.unused_frames <= MAX_UNUSED_FRAMES
+        });
     }
 
     pub fn get_globals(
