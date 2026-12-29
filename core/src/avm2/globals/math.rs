@@ -150,7 +150,7 @@ pub fn pow<'gc>(
     _this: Value<'gc>,
     args: FunctionArgs<'_, 'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let mut n = args.get_f64(0);
+    let n = args.get_f64(0);
     let p = args.get_f64(1);
 
     if p.is_nan() {
@@ -161,7 +161,7 @@ pub fn pow<'gc>(
     }
 
     // A whole power that fits an `int` is multiplied out.
-    if p.is_finite() && p == f64::from(p as i32) {
+    if p == f64::from(p as i32) {
         return Ok(pow_int(n, p as i32).into());
     }
 
@@ -184,20 +184,6 @@ pub fn pow<'gc>(
             n
         }
         .into());
-    }
-
-    if n < 0.0 {
-        if p != p.floor() {
-            return Ok(f64::NAN.into());
-        }
-        n = -n;
-        if p % 2.0 != 0.0 {
-            return Ok((-crate::math::powf(n, p)).into());
-        }
-    }
-
-    if n == 0.0 {
-        return Ok(if p < 0.0 { f64::INFINITY } else { 0.0 }.into());
     }
 
     Ok(crate::math::powf(n, p).into())

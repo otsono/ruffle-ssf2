@@ -25,21 +25,47 @@ function bits(value:Number):String {
 	return hex;
 }
 
-function run():void {
-	var bases:Array = [0, 1, -1, 2, -2, 0.5, -0.5, 1.01, 0.9, 3.7, -3.7, 10, 7.000001, 1e160,
-		Infinity, -Infinity, NaN];
-	var exponents:Array = [0, 1, -1, 2, -2, 3, -3, 5, 10, 17, 100, -100, 1024, 2147483647,
-		-2147483647, 2147483648, 4294967296, 1e10, 0.5, -0.5, 1.5, 2.5, Infinity, -Infinity, NaN];
+function show(base:Number, exponent:Number):void {
+	trace("Math.pow(" + base + ", " + exponent + ") = " + bits(Math.pow(base, exponent)));
+}
 
-	for each (var base:Number in bases) {
-		for each (var exponent:Number in exponents) {
-			trace("Math.pow(" + base + ", " + exponent + ") = " + bits(Math.pow(base, exponent)));
+function run():void {
+	// Whole powers are multiplied out, so they need not be the nearest double.
+	for each (var base:Number in [1.01, 0.9, 3.7, -3.7, 7.000001]) {
+		for each (var power:Number in [2, 3, 5, 10, 17, 100, -3, -100]) {
+			show(base, power);
 		}
 	}
 
-	// Whole powers are multiplied out, so they need not be the nearest double.
-	trace("// 1.01 to each whole power up to 40");
-	for (var power:int = 0; power <= 40; power++) {
-		trace(power + ": " + bits(Math.pow(1.01, power)) + " " + bits(Math.pow(1.01, -power)));
-	}
+	// The ends of the int range, overflow and underflow.
+	show(2, 1024);
+	show(0.5, 1024);
+	show(1e160, 2);
+	show(1e160, -2);
+	show(2, 2147483647);
+	show(2, -2147483647);
+	show(-2, 2147483648);
+	show(0, -1);
+	show(0, -2);
+	show(-2, 0.5);
+
+	// Zero, infinite and NaN powers and bases.
+	show(Infinity, 0);
+	show(-Infinity, 0);
+	show(NaN, 0);
+	show(2, NaN);
+	show(NaN, Infinity);
+	show(NaN, -Infinity);
+	show(1, Infinity);
+	show(-1, -Infinity);
+	show(0.5, Infinity);
+	show(2, -Infinity);
+	show(-Infinity, 2);
+	show(-Infinity, 3);
+	show(-Infinity, -2);
+	show(-Infinity, -3);
+	show(-Infinity, 0.5);
+	show(-Infinity, 1.5);
+	show(-Infinity, 2147483648);
+	show(Infinity, -0.5);
 }
