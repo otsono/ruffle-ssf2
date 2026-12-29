@@ -358,6 +358,21 @@ impl<'gc> Avm2<'gc> {
         Self::dispatch_event_internal(context, event, target, false)
     }
 
+    /// Dispatch a default `Event` of the given type on an object.
+    ///
+    /// The event object is only created if there may be a handler for it.
+    pub fn dispatch_default_event(
+        context: &mut UpdateContext<'gc>,
+        event_type: &str,
+        bubbles: bool,
+        target: Object<'gc>,
+    ) {
+        if events::may_have_handlers(target, &ruffle_wstr::from_utf8(event_type)) {
+            let event = EventObject::bare_event(context, event_type, bubbles, false);
+            Self::dispatch_event(context, event, target);
+        }
+    }
+
     /// Simulate dispatching an event.
     ///
     /// This method is similar to [`Self::dispatch_event`],

@@ -6,7 +6,7 @@ use crate::avm2::function::FunctionArgs;
 use crate::avm2::globals::slots::flash_events_event_dispatcher as slots;
 use crate::avm2::object::{EventObject, FunctionObject, Object, TObject as _};
 use crate::display_object::TDisplayObject;
-use crate::string::AvmString;
+use crate::string::{AvmString, WStr};
 use fnv::FnvHashMap;
 use gc_arena::Collect;
 use std::collections::BTreeMap;
@@ -179,8 +179,8 @@ impl<'gc> DispatchList<'gc> {
 
     /// Get all of the event handlers for a given event type, if such a type
     /// exists.
-    fn get_event(&self, event: AvmString<'gc>) -> Option<&BTreeMap<i32, Vec<EventHandler<'gc>>>> {
-        self.0.get(&event)
+    fn get_event(&self, event: &WStr) -> Option<&BTreeMap<i32, Vec<EventHandler<'gc>>>> {
+        self.0.get(event)
     }
 
     /// Get all of the event handlers for a given event type, for mutation.
@@ -223,7 +223,7 @@ impl<'gc> DispatchList<'gc> {
     ) {
         let new_handler = EventHandler::new(handler, use_capture);
 
-        if let Some(event_sheaf) = self.get_event(event) {
+        if let Some(event_sheaf) = self.get_event(&event) {
             for other_set in event_sheaf.values() {
                 if other_set.contains(&new_handler) {
                     return;
@@ -255,7 +255,7 @@ impl<'gc> DispatchList<'gc> {
     }
 
     /// Determine if there are any event listeners in this dispatch list.
-    pub fn has_event_listener(&self, event: AvmString<'gc>) -> bool {
+    pub fn has_event_listener(&self, event: &WStr) -> bool {
         if let Some(event_sheaf) = self.get_event(event) {
             for set in event_sheaf.values() {
                 if !set.is_empty() {
@@ -348,6 +348,40 @@ pub fn parent_of(target: Object<'_>) -> Option<Object<'_>> {
     }
 
     None
+}
+
+/// Whether dispatching an event of the given type to `this` could call any
+/// event handler, on `this` or on an ancestor.
+///
+/// This doesn't distinguish the event phases, so the answer can be `true` when
+/// no handler would be called, but `false` is always exact.
+pub fn may_have_handlers<'gc>(this: Object<'gc>, event_type: &WStr) -> bool {
+    let has_listener = |dispatcher: Object<'gc>| {
+        dispatcher
+            .get_slot(slots::DISPATCH_LIST)
+            .as_object()
+            .and_then(|list| list.as_dispatch_object())
+            .is_some_and(|list| list.dispatch().has_event_listener(event_type))
+    };
+
+    if has_listener(this) {
+        return true;
+    }
+
+    // This visits the same ancestors as `dispatch_event`.
+    let target = this.get_slot(slots::TARGET).as_object().unwrap_or(this);
+    let mut parent = target.as_display_object().and_then(|dobj| dobj.parent());
+    while let Some(parent_dobj) = parent {
+        if parent_dobj
+            .object2()
+            .is_some_and(|object| has_listener(object.into()))
+        {
+            return true;
+        }
+        parent = parent_dobj.parent();
+    }
+
+    false
 }
 
 /// Call all of the event handlers on a given target.

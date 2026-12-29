@@ -68,7 +68,7 @@ pub fn remove_event_listener<'gc>(
             .as_dispatch_mut(activation.gc())
             .expect("Internal properties should have what I put in them");
         dispatch_list.remove_event_listener(event_type, listener, use_capture);
-        dispatch_list.has_event_listener(event_type)
+        dispatch_list.has_event_listener(&event_type)
     };
 
     if !has_listeners {
@@ -92,7 +92,7 @@ pub fn has_event_listener<'gc>(
     let does_have = dispatch_list
         .as_dispatch_mut(activation.gc())
         .expect("Internal properties should have what I put in them")
-        .has_event_listener(event_type)
+        .has_event_listener(&event_type)
         .into();
 
     Ok(does_have)
@@ -112,7 +112,7 @@ pub fn will_trigger<'gc>(
     if dispatch_list
         .as_dispatch_mut(activation.gc())
         .expect("Internal properties should have what I put in them")
-        .has_event_listener(event_type)
+        .has_event_listener(&event_type)
     {
         return Ok(true.into());
     }
