@@ -547,27 +547,34 @@ fn threshold_row<'a>(
     fn set_pixels<'a>(
         row: impl Iterator<Item = (Color, Color, &'a mut Color)>,
         color: Color,
-        test: impl Fn(u32) -> bool,
+        test: impl Fn(Color) -> bool,
     ) -> u32 {
         let mut modified_count = 0;
         for (source_color, other_color, dest) in row {
             // If the test, as defined by the operation pass then set to input color
-            let passed = test(source_color.into());
+            let passed = test(source_color);
             modified_count += u32::from(passed);
             *dest = if passed { color } else { other_color };
         }
         modified_count
     }
 
+    // Only the order depends on which channel is the most significant. For equality, the mask and
+    // the threshold are put in the channel order of the pixels, instead of converting each pixel.
+    let raw = |color: Color| bytemuck::cast::<Color, u32>(color);
+    let raw_mask = raw(Color::from(mask));
+    let raw_t = raw(Color::from(masked_threshold));
+
     // Picking the comparison outside of the loop allows the loop to be vectorized.
     let t = masked_threshold;
+    let masked = |c: Color| u32::from(c) & mask;
     match operation {
-        ThresholdOperation::Equals => set_pixels(row, color, |v| v & mask == t),
-        ThresholdOperation::NotEquals => set_pixels(row, color, |v| v & mask != t),
-        ThresholdOperation::LessThan => set_pixels(row, color, |v| v & mask < t),
-        ThresholdOperation::LessThanOrEquals => set_pixels(row, color, |v| v & mask <= t),
-        ThresholdOperation::GreaterThan => set_pixels(row, color, |v| v & mask > t),
-        ThresholdOperation::GreaterThanOrEquals => set_pixels(row, color, |v| v & mask >= t),
+        ThresholdOperation::Equals => set_pixels(row, color, |c| raw(c) & raw_mask == raw_t),
+        ThresholdOperation::NotEquals => set_pixels(row, color, |c| raw(c) & raw_mask != raw_t),
+        ThresholdOperation::LessThan => set_pixels(row, color, |c| masked(c) < t),
+        ThresholdOperation::LessThanOrEquals => set_pixels(row, color, |c| masked(c) <= t),
+        ThresholdOperation::GreaterThan => set_pixels(row, color, |c| masked(c) > t),
+        ThresholdOperation::GreaterThanOrEquals => set_pixels(row, color, |c| masked(c) >= t),
     }
 }
 
