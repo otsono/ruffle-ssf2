@@ -249,7 +249,7 @@ pub fn match_internal<'gc>(
             let mut last = 0;
             let old_last_index = regexp.last_index();
             regexp.set_last_index(0);
-            while let Some(result) = regexp.exec(this) {
+            while let Some(result) = regexp.exec(&mut activation.avm2().regex_cache, this) {
                 if regexp.last_index() == last {
                     break;
                 }
@@ -266,7 +266,7 @@ pub fn match_internal<'gc>(
             let old = regexp.last_index();
             regexp.set_last_index(0);
 
-            if let Some(result) = regexp.exec(this) {
+            if let Some(result) = regexp.exec(&mut activation.avm2().regex_cache, this) {
                 let result_array = result
                     .groups()
                     .map(|range| {
@@ -371,7 +371,7 @@ pub fn search<'gc>(
     if let Some(mut regexp) = pattern.as_regexp_mut(activation.gc()) {
         let old = regexp.last_index();
         regexp.set_last_index(0);
-        if let Some(result) = regexp.exec(this) {
+        if let Some(result) = regexp.exec(&mut activation.avm2().regex_cache, this) {
             let found_index = result.groups().flatten().next().unwrap_or_default().start as i32;
 
             regexp.set_last_index(old);

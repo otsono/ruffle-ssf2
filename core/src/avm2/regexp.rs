@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::num::NonZero;
+use std::rc::Rc;
 
 use crate::avm2::Error;
 use crate::avm2::activation::Activation;
@@ -12,7 +13,9 @@ use crate::context::UpdateContext;
 use crate::string::WString;
 use crate::string::{AvmString, Units, WStrToUtf8};
 use bitflags::bitflags;
+use fnv::FnvBuildHasher;
 use gc_arena::Collect;
+use hashbrown::{Equivalent, HashMap};
 use ruffle_macros::istr;
 use ruffle_wstr::WStr;
 
@@ -27,7 +30,7 @@ pub struct RegExp<'gc> {
     last_index: usize,
 
     #[collect(require_static)]
-    cached_regex: Option<Result<regress::Regex, ()>>,
+    cached_regex: Option<Result<Rc<regress::Regex>, ()>>,
     cached_text: Option<CachedText<'gc>>,
 }
 
@@ -44,13 +47,68 @@ impl Clone for RegExp<'_> {
 }
 
 bitflags! {
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub struct RegExpFlags: u8 {
         const GLOBAL       = 1 << 0;
         const IGNORE_CASE  = 1 << 1;
         const MULTILINE    = 1 << 2;
         const DOTALL       = 1 << 3;
         const EXTENDED     = 1 << 4;
+    }
+}
+
+/// The regular expressions compiled so far, so that several `RegExp` objects with
+/// the same source and flags compile it only once.
+#[derive(Default)]
+pub struct RegexCache {
+    /// A value of `Err` means that the source isn't a valid regular expression.
+    regexes: HashMap<(WString, RegExpFlags), Result<Rc<regress::Regex>, ()>, FnvBuildHasher>,
+}
+
+impl RegexCache {
+    /// The cache is emptied when it would grow past this.
+    const MAX_LEN: usize = 256;
+
+    fn get_or_compile(
+        &mut self,
+        source: &WStr,
+        flags: RegExpFlags,
+    ) -> Result<Rc<regress::Regex>, ()> {
+        if let Some(regex) = self.regexes.get(&RegexKey(source, flags)) {
+            return regex.clone();
+        }
+
+        let regex = regress::Regex::with_flags(
+            &source.to_utf8_lossy(),
+            regress::Flags {
+                icase: flags.contains(RegExpFlags::IGNORE_CASE),
+                multiline: flags.contains(RegExpFlags::MULTILINE),
+                dot_all: flags.contains(RegExpFlags::DOTALL),
+                extended: flags.contains(RegExpFlags::EXTENDED),
+                no_opt: false,
+                unicode: false,
+                unicode_sets: false,
+            },
+        )
+        .map(Rc::new)
+        .map_err(drop);
+
+        if self.regexes.len() >= Self::MAX_LEN {
+            self.regexes.clear();
+        }
+        self.regexes
+            .insert((WString::from(source), flags), regex.clone());
+        regex
+    }
+}
+
+/// Looks up a `(WString, RegExpFlags)` without owning the string.
+#[derive(Hash)]
+struct RegexKey<'a>(&'a WStr, RegExpFlags);
+
+impl Equivalent<(WString, RegExpFlags)> for RegexKey<'_> {
+    fn equivalent(&self, (source, flags): &(WString, RegExpFlags)) -> bool {
+        self.0 == source.as_wstr() && self.1 == *flags
     }
 }
 
@@ -91,25 +149,19 @@ impl<'gc> RegExp<'gc> {
         self.last_index = i;
     }
 
-    fn find_utf8_match_at<T, F>(&mut self, text: AvmString<'gc>, start: usize, f: F) -> Option<T>
+    fn find_utf8_match_at<T, F>(
+        &mut self,
+        regex_cache: &mut RegexCache,
+        text: AvmString<'gc>,
+        start: usize,
+        f: F,
+    ) -> Option<T>
     where
         F: FnOnce(&mut CachedText<'gc>, regress::Match) -> T,
     {
-        let regex = self.cached_regex.get_or_insert_with(|| {
-            regress::Regex::with_flags(
-                &self.source.to_utf8_lossy(),
-                regress::Flags {
-                    icase: self.flags.contains(RegExpFlags::IGNORE_CASE),
-                    multiline: self.flags.contains(RegExpFlags::MULTILINE),
-                    dot_all: self.flags.contains(RegExpFlags::DOTALL),
-                    extended: self.flags.contains(RegExpFlags::EXTENDED),
-                    no_opt: false,
-                    unicode: false,
-                    unicode_sets: false,
-                },
-            )
-            .map_err(drop)
-        });
+        let regex = self
+            .cached_regex
+            .get_or_insert_with(|| regex_cache.get_or_compile(&self.source, self.flags));
 
         let regex = regex.as_ref().ok()?;
 
@@ -123,10 +175,10 @@ impl<'gc> RegExp<'gc> {
         Some(f(text, re_match))
     }
 
-    pub fn test(&mut self, text: AvmString<'gc>) -> bool {
+    pub fn test(&mut self, regex_cache: &mut RegexCache, text: AvmString<'gc>) -> bool {
         let global = self.flags.contains(RegExpFlags::GLOBAL);
         let start = if global { self.last_index } else { 0 };
-        let matched_idx = self.find_utf8_match_at(text, start, |text, re_match| {
+        let matched_idx = self.find_utf8_match_at(regex_cache, text, start, |text, re_match| {
             if global {
                 text.utf16_index(re_match.end())
             } else {
@@ -280,7 +332,10 @@ impl<'gc> RegExp<'gc> {
             let mut re = regexp.regexp_mut(activation.gc());
             let global_flag = re.flags().contains(RegExpFlags::GLOBAL);
 
-            (global_flag, re.find_utf16_match(text, start))
+            (
+                global_flag,
+                re.find_utf16_match(&mut activation.avm2().regex_cache, text, start),
+            )
         };
         if m.is_none() {
             // Nothing to do; short circuit and just return the original string, to avoid any allocs or functions
@@ -308,9 +363,11 @@ impl<'gc> RegExp<'gc> {
             // Again, here we only hold onto a mutable lock for
             // the RegExp long enough to do our matching, so that
             // when we call f we don't have a lock
-            m = regexp
-                .regexp_mut(activation.gc())
-                .find_utf16_match(text, start);
+            m = regexp.regexp_mut(activation.gc()).find_utf16_match(
+                &mut activation.avm2().regex_cache,
+                text,
+                start,
+            );
         }
 
         ret.push_str(&text[start..]);
@@ -340,7 +397,7 @@ impl<'gc> RegExp<'gc> {
         let mut substrings = Vec::new();
 
         let mut start = 0;
-        while let Some(m) = self.find_utf16_match(text, start) {
+        while let Some(m) = self.find_utf16_match(&mut context.avm2.regex_cache, text, start) {
             if m.range.is_empty() {
                 break;
             }
@@ -369,10 +426,11 @@ impl<'gc> RegExp<'gc> {
 
     pub fn find_utf16_match(
         &mut self,
+        regex_cache: &mut RegexCache,
         text: AvmString<'gc>,
         start: usize,
     ) -> Option<regress::Match> {
-        self.find_utf8_match_at(text, start, |text, mut re_match| {
+        self.find_utf8_match_at(regex_cache, text, start, |text, mut re_match| {
             // Sort the capture endpoints by increasing index, so that CachedText::utf16_index is efficient.
             let mut utf8_indices = re_match
                 .captures
@@ -390,10 +448,15 @@ impl<'gc> RegExp<'gc> {
             re_match
         })
     }
-    pub fn exec(&mut self, text: AvmString<'gc>) -> Option<regress::Match> {
+
+    pub fn exec(
+        &mut self,
+        regex_cache: &mut RegexCache,
+        text: AvmString<'gc>,
+    ) -> Option<regress::Match> {
         let global = self.flags.contains(RegExpFlags::GLOBAL);
         let start = if global { self.last_index } else { 0 };
-        let re_match = self.find_utf16_match(text, start)?;
+        let re_match = self.find_utf16_match(regex_cache, text, start)?;
         if global {
             self.last_index = re_match.end();
         }

@@ -95,6 +95,7 @@ pub use crate::avm2::value::Value;
 
 use self::api_version::ApiVersion;
 use self::object::WeakObject;
+use self::regexp::RegexCache;
 use self::scope::Scope;
 
 const BROADCAST_WHITELIST: [&[u8]; 4] =
@@ -192,6 +193,9 @@ pub struct Avm2<'gc> {
 
     #[collect(require_static)]
     pub optimizer_settings: OptimizerSettings,
+
+    #[collect(require_static)]
+    regex_cache: RegexCache,
 }
 
 impl<'gc> Avm2<'gc> {
@@ -241,6 +245,7 @@ impl<'gc> Avm2<'gc> {
             root_api_version: ApiVersion::AllVersions,
 
             optimizer_settings: OptimizerSettings::enable_all(),
+            regex_cache: Default::default(),
         }
     }
 

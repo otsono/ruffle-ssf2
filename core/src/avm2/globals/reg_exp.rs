@@ -212,7 +212,7 @@ pub fn exec<'gc>(
     if let Some(mut re) = this.as_regexp_mut(activation.gc()) {
         let text = args.get_string(activation, 0);
 
-        let Some(matched) = re.exec(text) else {
+        let Some(matched) = re.exec(&mut activation.avm2().regex_cache, text) else {
             return Ok(Value::Null);
         };
 
@@ -263,7 +263,7 @@ pub fn test<'gc>(
 
     if let Some(mut re) = this.as_regexp_mut(activation.gc()) {
         let text = args.get_string(activation, 0);
-        return Ok(re.test(text).into());
+        return Ok(re.test(&mut activation.avm2().regex_cache, text).into());
     }
 
     Ok(Value::Undefined)
