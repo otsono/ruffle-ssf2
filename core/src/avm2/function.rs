@@ -249,10 +249,6 @@ pub fn exec<'gc>(
         MethodKind::Native { native_method, .. } => {
             let declared_arg_count = method.signature().len();
 
-            // We must initialize the stack frame here so the lifetime works out
-            let stack = activation.context.avm2.stack;
-            let stack_frame = stack.get_frame(declared_arg_count);
-
             let caller_domain = activation.caller_domain();
             let caller_movie = activation.caller_movie();
             let mut activation = Activation::from_nothing(activation.context);
@@ -264,7 +260,6 @@ pub fn exec<'gc>(
                 method,
                 scope,
                 user_arguments,
-                stack_frame,
                 bound_superclass,
                 caller_domain,
                 caller_movie,
@@ -312,10 +307,6 @@ pub fn exec<'gc>(
                 return Err(make_error_1001(activation, method));
             }
 
-            // We must initialize the stack frame here so the lifetime works out
-            let stack = activation.context.avm2.stack;
-            let stack_frame = stack.get_frame_for_method(method);
-
             // This used to be a one step called Activation::from_method,
             // but avoiding moving an Activation around helps perf
             let mut activation = Activation::from_nothing(activation.context);
@@ -328,7 +319,6 @@ pub fn exec<'gc>(
                 scope,
                 receiver,
                 user_arguments,
-                stack_frame,
                 bound_superclass,
                 callee,
                 caller_dxns,

@@ -338,7 +338,6 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         outer: ScopeChain<'gc>,
         this: Value<'gc>,
         user_arguments: FunctionArgs<'_, 'gc>,
-        stack_frame: StackFrame<'a, 'gc>,
         bound_superclass_object: Option<ClassObject<'gc>>,
         callee: Option<FunctionObject<'gc>>,
         caller_dxns: Option<AvmString<'gc>>,
@@ -352,7 +351,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.caller_domain = Some(outer.domain());
         self.caller_movie = Some(method.owner_movie());
         self.bound_superclass_object = bound_superclass_object;
-        self.stack = stack_frame;
+        self.stack = self.context.avm2.stack.get_frame_for_method(method);
         self.scope_depth = self.context.avm2.scope_stack.len();
         self.is_interpreter = method.is_interpreted();
 
@@ -406,7 +405,6 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         method: Method<'gc>,
         outer: ScopeChain<'gc>,
         user_arguments: FunctionArgs<'_, 'gc>,
-        stack_frame: StackFrame<'a, 'gc>,
         bound_superclass_object: Option<ClassObject<'gc>>,
         caller_domain: Option<Domain<'gc>>,
         caller_movie: Option<SwfMovie<'gc>>,
@@ -416,7 +414,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.caller_domain = caller_domain;
         self.caller_movie = caller_movie;
         self.bound_superclass_object = bound_superclass_object;
-        self.stack = stack_frame;
+        self.stack = self.context.avm2.stack.get_frame(method.signature().len());
         self.scope_depth = self.context.avm2.scope_stack.len();
         self.default_xml_namespace = caller_dxns;
 

@@ -44,7 +44,8 @@ impl<'gc> Stack<'gc> {
     }
 
     /// Returns a slice of stack data for the specified method
-    pub fn get_frame_for_method(&self, method: Method<'gc>) -> StackFrame<'_, 'gc> {
+    #[inline]
+    pub fn get_frame_for_method(self, method: Method<'gc>) -> StackFrame<'gc, 'gc> {
         // Calculate the frame size
         let frame_size = method
             .frame_size()
@@ -57,10 +58,12 @@ impl<'gc> Stack<'gc> {
     /// Returns a slice of stack data with the specified size, starting at the
     /// current stack pointer. Stack frames obtained from this method must be
     /// properly disposed of by using the `dispose_stack_frame` method.
-    pub fn get_frame(&self, frame_size: usize) -> StackFrame<'_, 'gc> {
+    #[inline]
+    pub fn get_frame(self, frame_size: usize) -> StackFrame<'gc, 'gc> {
         // Create the stack frame
-        let stack_data = &self.0.stack;
-        let stack_pointer = &self.0.stack_pointer;
+        let data = Gc::as_ref(self.0);
+        let stack_data = &data.stack;
+        let stack_pointer = &data.stack_pointer;
 
         let subslice = &stack_data[stack_pointer.get()..stack_pointer.get() + frame_size];
 
@@ -164,11 +167,6 @@ impl<'a, 'gc> StackFrame<'a, 'gc> {
     #[inline(always)]
     pub fn set_stack_pointer(&self, size: usize) {
         self.stack_pointer.set(size);
-    }
-
-    /// Get the number of entries currently on the stack.
-    pub fn len(&self) -> usize {
-        self.stack_pointer.get()
     }
 
     /// Move out of this StackFrame, leaving it empty and creating a new StackFrame
