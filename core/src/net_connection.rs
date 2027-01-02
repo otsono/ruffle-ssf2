@@ -1,4 +1,5 @@
 use crate::Player;
+use crate::amf_limits;
 use crate::avm1::Object as Avm1Object;
 use crate::avm1::globals::netconnection::NetConnection as Avm1NetConnectionObject;
 use crate::avm2::object::{
@@ -567,6 +568,10 @@ impl<'gc> NetConnections<'gc> {
                 let Some(group) = group_object(group) else {
                     return;
                 };
+                if !amf_limits::is_within(&data, AMFVersion::AMF0, &amf_limits::MESSAGE) {
+                    tracing::warn!("A message from a group neighbor is broken or too large");
+                    return;
+                }
                 // A single value, either in AMF0 or in AMF3 after the AMF3 marker.
                 let decoded = if data.first() == Some(&0x11) {
                     AMF3Decoder::default()

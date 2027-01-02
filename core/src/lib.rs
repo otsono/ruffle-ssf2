@@ -13,6 +13,7 @@ pub use display_object::{StageAlign, StageDisplayState, StageScaleMode};
 extern crate num_derive;
 
 #[macro_use]
+mod amf_limits;
 mod avm1;
 mod avm2;
 mod avm_rng;

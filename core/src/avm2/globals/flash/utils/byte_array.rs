@@ -1,3 +1,4 @@
+use crate::amf_limits;
 use crate::avm2::Avm2StrRepresentable;
 use crate::avm2::Error;
 use crate::avm2::activation::Activation;
@@ -786,6 +787,9 @@ pub fn read_object<'gc>(
 
         let (bytes_left, value) = match bytearray.object_encoding() {
             ObjectEncoding::Amf0 => {
+                if !amf_limits::is_within(bytes, AMFVersion::AMF0, &amf_limits::READ_OBJECT) {
+                    return Err("Error: Invalid object".into());
+                }
                 let mut decoder = AMF0Decoder::default();
                 let (extra, amf) = decoder
                     .parse_single_element(bytes)
@@ -796,6 +800,9 @@ pub fn read_object<'gc>(
                 )
             }
             ObjectEncoding::Amf3 => {
+                if !amf_limits::is_within(bytes, AMFVersion::AMF3, &amf_limits::READ_OBJECT) {
+                    return Err("Error: Invalid object".into());
+                }
                 let mut decoder = AMF3Decoder::default();
                 let (extra, amf) = decoder
                     .parse_single_element(bytes)

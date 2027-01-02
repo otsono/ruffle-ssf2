@@ -1,3 +1,4 @@
+use crate::amf_limits;
 use crate::avm2::bytearray::{Endian, ObjectEncoding};
 use crate::avm2::error::{make_error_2002, make_error_2003, make_error_2008, make_error_2146};
 use crate::avm2::function::FunctionArgs;
@@ -396,6 +397,9 @@ pub fn read_object<'gc>(
 
         let (bytes_left, value) = match socket.object_encoding() {
             ObjectEncoding::Amf0 => {
+                if !amf_limits::is_within(bytes_slice, AMFVersion::AMF0, &amf_limits::READ_OBJECT) {
+                    return Err("Error: Invalid object".into());
+                }
                 let mut decoder = AMF0Decoder::default();
                 let (extra, amf) = decoder
                     .parse_single_element(bytes_slice)
@@ -406,6 +410,9 @@ pub fn read_object<'gc>(
                 )
             }
             ObjectEncoding::Amf3 => {
+                if !amf_limits::is_within(bytes_slice, AMFVersion::AMF3, &amf_limits::READ_OBJECT) {
+                    return Err("Error: Invalid object".into());
+                }
                 let mut decoder = AMF3Decoder::default();
                 let (extra, amf) = decoder
                     .parse_single_element(bytes_slice)
