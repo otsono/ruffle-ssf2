@@ -82,7 +82,7 @@ vergen-gitcl = { version = "10.0.3" }
 winresource = "0.1"
 
 [features]
-default = ["software_video", "external_video", "lzma", "fontconfig", "freetype"]
+default = ["software_video", "external_video", "lzma", "fontconfig", "freetype", "webrtc"]
 shell-completions = ["dep:clap_complete"]
 jpegxr = ["ruffle_core/jpegxr"]
 
@@ -98,6 +98,8 @@ tracy_avm = ["tracy", "ruffle_core/tracy_avm"]
 fontconfig = ["dep:fontconfig"]
 fontconfig-dlopen = ["fontconfig", "fontconfig/dlopen"]
 freetype = ["ruffle_frontend_utils/freetype"]
+# Direct links to Ruffle players in a browser, for RTMFP.
+webrtc = ["ruffle_frontend_utils/webrtc"]
 
 # wgpu features
 render_debug_labels = ["ruffle_render_wgpu/render_debug_labels"]

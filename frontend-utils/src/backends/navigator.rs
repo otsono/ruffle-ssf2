@@ -425,6 +425,9 @@ impl<F: FutureSpawner<Error> + 'static, I: NavigatorInterface> NavigatorBackend
                     .try_send(DatagramEvent::Received { from, data })
                     .is_ok()
             };
+            #[cfg(feature = "webrtc")]
+            forward_rtmfp_datagrams(socket, outgoing, remote, local, deliver).await;
+            #[cfg(not(feature = "webrtc"))]
             forward_datagrams(socket, outgoing, deliver).await;
         });
 
@@ -841,6 +844,64 @@ async fn forward_datagrams(
                 };
                 if let Err(err) = socket.send_to(&data, to).await {
                     tracing::debug!("Failed to send a datagram to {}: {}", to, err);
+                }
+            }
+        }
+    }
+}
+
+/// Forwards the datagrams of an RTMFP socket like [forward_datagrams], with
+/// direct links to the Ruffle players in a browser among its peers.
+#[cfg(feature = "webrtc")]
+async fn forward_rtmfp_datagrams(
+    socket: UdpSocket,
+    outgoing: Receiver<(SocketAddr, Vec<u8>)>,
+    server: SocketAddr,
+    local: SocketAddr,
+    mut deliver: impl FnMut(SocketAddr, Vec<u8>) -> bool,
+) {
+    use super::direct_link::{DirectLinks, LinkAction};
+    use std::time::Instant;
+
+    let mut links = DirectLinks::new(server, local);
+    let mut buffer = vec![0; 65536];
+    loop {
+        let wake = links.wake();
+        let timer = async {
+            match wake {
+                Some(at) => {
+                    Timer::at(at).await;
+                }
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            received = socket.recv_from(&mut buffer) => {
+                // An error here only concerns a single datagram.
+                if let Ok((len, from)) = received {
+                    links.receive(Instant::now(), from, buffer[..len].to_vec());
+                }
+            }
+            datagram = outgoing.recv() => {
+                let Ok((to, data)) = datagram else {
+                    // The sender was dropped, so the socket was closed.
+                    return;
+                };
+                links.send(Instant::now(), to, data);
+            }
+            () = timer => links.timeout(Instant::now()),
+        }
+        for action in links.take_actions() {
+            match action {
+                LinkAction::Send(to, data) => {
+                    if let Err(err) = socket.send_to(&data, to).await {
+                        tracing::debug!("Failed to send a datagram to {}: {}", to, err);
+                    }
+                }
+                LinkAction::Deliver(from, data) => {
+                    if !deliver(from, data) {
+                        return;
+                    }
                 }
             }
         }

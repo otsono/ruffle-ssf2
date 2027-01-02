@@ -30,6 +30,9 @@ ruffle_common = { path = "../core/common" }
 ruffle_core = { path = "../core", default-features = false }
 ruffle_render = { path = "../render", default-features = false }
 rustls-platform-verifier = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+# From git until a release makes DTLS certificates without aws-lc-rs, which needs a C compiler.
+str0m = { git = "https://github.com/algesten/str0m", rev = "c574b804ba7c0566ac461c7fdad9bac62c5a3179", default-features = false, features = ["rust-crypto"], optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "macros", "io-util"], optional = true }
 tokio-native-tls = { workspace = true, optional = true }
@@ -55,6 +58,8 @@ fs = []
 navigator = ["fs", "dep:async-io", "dep:tokio"]
 ui = []
 freetype = ["ui", "dep:freetype-rs"]
+# Direct links over WebRTC between an RTMFP socket and Ruffle players in a browser.
+webrtc = ["navigator", "dep:str0m", "dep:serde_json"]
 
 # TLS backend for reqwest, chosen at compile time (native-tls wins if both are enabled).
 # Either way, root certificates come from the platform's trust store.
