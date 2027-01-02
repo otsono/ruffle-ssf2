@@ -408,6 +408,10 @@ pub trait NavigatorBackend: Any {
     /// and returns the address it was bound to, or `None` if it can't be bound
     /// or isn't allowed.
     ///
+    /// A backend that can only bind asynchronously returns `address`, and
+    /// then sends [SocketAction::DatagramBound] with the bound address, or
+    /// with `None` if the socket could not be bound after all.
+    ///
     /// A [SocketAction::Datagram] is sent for every received datagram, and
     /// each datagram taken from `outgoing` is sent to the address paired with
     /// it. When the Sender of `outgoing` is dropped then this task should end,
@@ -430,6 +434,10 @@ pub trait NavigatorBackend: Any {
     /// Binds a listening socket to a local address (port 0 for any free port)
     /// and returns the address it was bound to, or `None` if it can't be bound
     /// or isn't allowed.
+    ///
+    /// A backend that can only bind asynchronously returns `address`, and
+    /// then sends [SocketAction::ServerBound] with the bound address, or with
+    /// `None` if the socket could not be bound after all.
     ///
     /// The socket starts listening when a backlog is received on `start`
     /// (0 for the system default). A [SocketAction::Accepted] is sent for

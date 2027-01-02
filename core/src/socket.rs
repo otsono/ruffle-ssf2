@@ -5,7 +5,7 @@ use crate::avm1::{
 use crate::avm2::object::{
     CertificateStatus, DatagramSocketObject, EventObject, ServerSocketObject, SocketObject,
 };
-use crate::avm2::{Activation as Avm2Activation, Avm2};
+use crate::avm2::{Activation as Avm2Activation, Avm2, FunctionArgs, Object as Avm2Object, Value};
 use crate::backend::navigator::{AcceptedSocket, NavigatorBackend};
 use crate::context::UpdateContext;
 use crate::string::AvmString;
@@ -72,6 +72,12 @@ pub enum SocketAction {
     Addresses(SocketHandle, SocketAddr, SocketAddr),
     /// A listening socket accepted a connection.
     Accepted(ServerHandle, AcceptedSocket),
+    /// A datagram socket that the backend binds asynchronously was bound to
+    /// this address, or could not be bound (`None`).
+    DatagramBound(DatagramHandle, Option<SocketAddr>),
+    /// A listening socket that the backend binds asynchronously was bound to
+    /// this address, or could not be bound (`None`).
+    ServerBound(ServerHandle, Option<SocketAddr>),
 }
 
 impl SocketAction {
@@ -82,7 +88,10 @@ impl SocketAction {
             | Self::Data(handle, _)
             | Self::Close(handle)
             | Self::Addresses(handle, _, _) => Some(*handle),
-            Self::Datagram(..) | Self::Accepted(..) => None,
+            Self::Datagram(..)
+            | Self::Accepted(..)
+            | Self::DatagramBound(..)
+            | Self::ServerBound(..) => None,
         }
     }
 }
@@ -414,6 +423,22 @@ impl<'gc> Sockets<'gc> {
         }
     }
 
+    /// Closes a `DatagramSocket` or `ServerSocket` the way the system closes
+    /// one: with its own `close()`, and then a close event.
+    fn system_close(context: &mut UpdateContext<'gc>, object: Avm2Object<'gc>) {
+        let mut activation = Avm2Activation::from_nothing(context);
+        let close = Value::from(object).call_public_property(
+            istr!("close"),
+            FunctionArgs::empty(),
+            &mut activation,
+        );
+        if let Err(e) = close {
+            tracing::warn!("Error closing a socket: {e:?}");
+        }
+        let event = EventObject::bare_default_event(activation.context, "close");
+        Avm2::dispatch_event(activation.context, event, object);
+    }
+
     pub fn update_sockets(context: &mut UpdateContext<'gc>) {
         // Actions held back by the last update come first, and aren't held again.
         let held = std::mem::take(&mut context.sockets.held);
@@ -421,27 +446,42 @@ impl<'gc> Sockets<'gc> {
         while let Ok(action) = context.sockets.receiver.try_recv() {
             // Addresses are applied first, so that the handler of a `ServerSocket`
             // connect event can already read the addresses of the client socket.
-            if let SocketAction::Addresses(handle, local, remote) = action {
-                if let Some(Socket {
-                    target: SocketKind::Avm2(target),
-                    ..
-                }) = context.sockets.sockets.get(handle)
-                {
-                    target.set_addresses(Some((local, remote)));
+            // A bound address is applied first too, so that datagrams arriving
+            // with it are reported with the right local address.
+            match action {
+                SocketAction::Addresses(handle, local, remote) => {
+                    if let Some(Socket {
+                        target: SocketKind::Avm2(target),
+                        ..
+                    }) = context.sockets.sockets.get(handle)
+                    {
+                        target.set_addresses(Some((local, remote)));
+                    }
                 }
-                continue;
+                SocketAction::DatagramBound(handle, Some(local)) => {
+                    if let Some(datagram) = context.sockets.datagrams.get_mut(handle) {
+                        datagram.local = local;
+                    }
+                }
+                SocketAction::ServerBound(handle, Some(local)) => {
+                    if let Some(server) = context.sockets.servers.get_mut(handle) {
+                        server.local = local;
+                    }
+                }
+                action => {
+                    // NOTE: What a socket received since the last update is one
+                    // `socketData` event, as in AIR, however many reads the backend
+                    // made of it.
+                    if let SocketAction::Data(handle, data) = &action
+                        && let Some((SocketAction::Data(last, bytes), _)) = actions.last_mut()
+                        && last == handle
+                    {
+                        bytes.extend_from_slice(data);
+                        continue;
+                    }
+                    actions.push((action, true));
+                }
             }
-            // NOTE: What a socket received since the last update is one
-            // `socketData` event, as in AIR, however many reads the backend
-            // made of it.
-            if let SocketAction::Data(handle, data) = &action
-                && let Some((SocketAction::Data(last, bytes), _)) = actions.last_mut()
-                && last == handle
-            {
-                bytes.extend_from_slice(data);
-                continue;
-            }
-            actions.push((action, true));
         }
 
         // NOTE: A connection to one of the movie's own listening sockets is
@@ -682,7 +722,23 @@ impl<'gc> Sockets<'gc> {
                     Avm2::dispatch_event(activation.context, event, object.into());
                 }
                 // Applied as they arrive, above.
-                SocketAction::Addresses(..) => {}
+                SocketAction::Addresses(..)
+                | SocketAction::DatagramBound(_, Some(_))
+                | SocketAction::ServerBound(_, Some(_)) => {}
+                // A socket that could not be bound after all is closed by the
+                // system: as if `close()` was called, followed by a close event.
+                SocketAction::DatagramBound(handle, None) => {
+                    if let Some(datagram) = context.sockets.datagrams.get(handle) {
+                        let object = datagram.object.into();
+                        Self::system_close(context, object);
+                    }
+                }
+                SocketAction::ServerBound(handle, None) => {
+                    if let Some(server) = context.sockets.servers.get(handle) {
+                        let object = server.object.into();
+                        Self::system_close(context, object);
+                    }
+                }
                 SocketAction::Accepted(server, accepted) => {
                     // Dropping a connection to a socket that was closed closes it.
                     let Some(server) = context.sockets.servers.get(server) else {

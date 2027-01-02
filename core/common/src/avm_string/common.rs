@@ -117,6 +117,7 @@ ruffle_macros::define_common_strings! {
     "cff",
     "clamp",
     "click",
+    "close",
     "code",
     "color",
     "ColorMatrixFilter",
