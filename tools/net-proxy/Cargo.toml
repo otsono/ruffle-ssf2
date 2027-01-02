@@ -1,0 +1,32 @@
+[package]
+name = "ruffle_net_proxy"
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+description = "A WebSocket proxy that gives Ruffle on the web datagram and listening sockets"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ruffle_net_proxy"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true, features = ["net", "macros", "rt-multi-thread", "io-util", "sync", "time"] }
+tokio-tungstenite = "0.30.0"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
