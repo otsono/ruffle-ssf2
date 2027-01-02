@@ -7,6 +7,7 @@ mod external_interface;
 mod input;
 mod log_adapter;
 mod navigator;
+mod net_proxy;
 mod storage;
 mod ui;
 mod zip;

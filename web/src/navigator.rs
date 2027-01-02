@@ -1,5 +1,6 @@
 //! Navigator backend for web
 use crate::SocketProxy;
+use crate::net_proxy;
 use async_channel::{Receiver, Sender};
 use futures_util::future::Either;
 use futures_util::{SinkExt, StreamExt, future};
@@ -7,16 +8,19 @@ use gloo_net::websocket::{Message, futures::WebSocket};
 use js_sys::{Array, Promise, RegExp, Uint8Array};
 use ruffle_core::Player;
 use ruffle_core::backend::navigator::{
-    ErrorResponse, NavigationMethod, NavigatorBackend, OwnedFuture, Request, SuccessResponse,
-    async_return, create_fetch_error, create_specific_fetch_error, get_encoding,
+    DatagramEvent, ErrorResponse, NavigationMethod, NavigatorBackend, OwnedFuture, Request,
+    SuccessResponse, async_return, create_fetch_error, create_specific_fetch_error, get_encoding,
 };
 use ruffle_core::config::NetworkingAccessMode;
 use ruffle_core::indexmap::IndexMap;
 use ruffle_core::loader::Error;
-use ruffle_core::socket::{ConnectionState, SocketAction, SocketHandle};
+use ruffle_core::socket::{
+    ConnectionState, DatagramHandle, ServerHandle, SocketAction, SocketHandle,
+};
 use ruffle_core::swf::Encoding;
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::net::SocketAddr;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -57,6 +61,8 @@ pub struct WebNavigatorBackend {
     base_url: Option<Url>,
     open_url_mode: OpenUrlMode,
     socket_proxies: Vec<SocketProxy>,
+    datagram_proxy: Option<String>,
+    server_socket_proxy: Option<String>,
     credential_allow_list: Vec<String>,
     player: Weak<Mutex<Player>>,
 }
@@ -72,6 +78,8 @@ impl WebNavigatorBackend {
         log_subscriber: Arc<Layered<WASMLayer, Registry>>,
         open_url_mode: OpenUrlMode,
         socket_proxies: Vec<SocketProxy>,
+        datagram_proxy: Option<String>,
+        server_socket_proxy: Option<String>,
         credential_allow_list: Vec<String>,
     ) -> Self {
         let window = web_sys::window().expect("window()");
@@ -116,6 +124,8 @@ impl WebNavigatorBackend {
             log_subscriber,
             open_url_mode,
             socket_proxies,
+            datagram_proxy,
+            server_socket_proxy,
             credential_allow_list,
             player: Weak::new(),
         }
@@ -490,6 +500,69 @@ impl NavigatorBackend for WebNavigatorBackend {
     fn supports_secure_sockets(&self) -> bool {
         // The proxy makes the TLS connection, so it takes one meant for that.
         self.socket_proxies.iter().any(|proxy| proxy.secure)
+    }
+
+    fn open_datagram_socket(
+        &mut self,
+        host: String,
+        port: u16,
+        outgoing: Receiver<(SocketAddr, Vec<u8>)>,
+        events: Sender<DatagramEvent>,
+    ) {
+        let Some(url) = self.datagram_proxy.clone() else {
+            tracing::warn!("Missing datagram proxy for a datagram socket");
+            let _ = events.try_send(DatagramEvent::Failed);
+            return;
+        };
+        spawn_local(net_proxy::open_datagram_socket(
+            url, host, port, outgoing, events,
+        ));
+    }
+
+    fn supports_datagram_sockets(&self) -> bool {
+        self.datagram_proxy.is_some()
+    }
+
+    fn bind_datagram_socket(
+        &mut self,
+        address: SocketAddr,
+        handle: DatagramHandle,
+        outgoing: Receiver<(SocketAddr, Vec<u8>)>,
+        sender: Sender<SocketAction>,
+    ) -> Option<SocketAddr> {
+        let Some(url) = self.datagram_proxy.clone() else {
+            tracing::warn!("Missing datagram proxy for a datagram socket");
+            return None;
+        };
+        spawn_local(net_proxy::bind_datagram_socket(
+            url, address, handle, outgoing, sender,
+        ));
+        // NOTE: The proxy binds the socket asynchronously, and reports the
+        // bound address later.
+        Some(address)
+    }
+
+    fn supports_server_sockets(&self) -> bool {
+        self.server_socket_proxy.is_some()
+    }
+
+    fn bind_server_socket(
+        &mut self,
+        address: SocketAddr,
+        handle: ServerHandle,
+        start: Receiver<i32>,
+        sender: Sender<SocketAction>,
+    ) -> Option<SocketAddr> {
+        let Some(url) = self.server_socket_proxy.clone() else {
+            tracing::warn!("Missing server socket proxy for a listening socket");
+            return None;
+        };
+        spawn_local(net_proxy::bind_server_socket(
+            url, address, handle, start, sender,
+        ));
+        // NOTE: The proxy binds the socket asynchronously, and reports the
+        // bound address later.
+        Some(address)
     }
 
     fn connect_socket(

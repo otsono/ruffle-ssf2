@@ -749,6 +749,35 @@ export interface BaseLoadOptions {
     socketProxy?: Array<SocketProxy>;
 
     /**
+     * The URL of a WebSocket proxy for datagram (UDP) sockets, like the
+     * `/udp` route of Ruffle's `ruffle_net_proxy`.
+     *
+     * A browser cannot open a UDP socket. When a SWF uses one, by connecting
+     * a NetConnection to an `rtmfp://` address or with an AIR
+     * DatagramSocket, Ruffle opens a WebSocket to this URL and sends and
+     * receives the datagrams through it.
+     *
+     * When not set, datagram sockets are not supported.
+     *
+     * @default null
+     */
+    datagramProxy?: string | null;
+
+    /**
+     * The URL of a WebSocket proxy for listening TCP sockets, like the
+     * `/listen` route of Ruffle's `ruffle_net_proxy`.
+     *
+     * A browser cannot accept connections. When a SWF uses an AIR
+     * ServerSocket, Ruffle opens a WebSocket to this URL, and the proxy
+     * listens and carries the connections it accepts.
+     *
+     * When not set, listening sockets are not supported.
+     *
+     * @default null
+     */
+    serverSocketProxy?: string | null;
+
+    /**
      * An array of font URLs to eagerly load and provide to Ruffle.
      *
      * These will be fetched by the browser as part of the loading of Flash content, which may slow down load times.
