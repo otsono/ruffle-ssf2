@@ -64,7 +64,10 @@ features = [
     "HtmlInputElement", "HtmlTextAreaElement", "KeyboardEvent", "Location", "PageTransitionEvent", "PointerEvent",
     "Request", "RequestInit", "Response", "Storage", "WheelEvent", "Window", "ReadableStream", "RequestCredentials",
     "Url", "WebGlContextEvent", "Clipboard", "FocusEvent", "FocusOptions", "ShadowRoot", "Gamepad", "GamepadButton", "OffscreenCanvas",
-    "TextMetrics", "OffscreenCanvasRenderingContext2d"
+    "TextMetrics", "OffscreenCanvasRenderingContext2d", "MessageEvent", "RtcConfiguration", "RtcDataChannel",
+    "RtcDataChannelEvent", "RtcDataChannelInit", "RtcDataChannelState", "RtcDataChannelType", "RtcIceCandidate",
+    "RtcIceCandidateInit", "RtcIceConnectionState", "RtcIceServer", "RtcPeerConnection", "RtcPeerConnectionIceEvent", "RtcSdpType",
+    "RtcSessionDescriptionInit"
 ]
 
 [target.'cfg(target_family = "wasm")'.dependencies]

@@ -3,6 +3,7 @@
 //! Ruffle web frontend.
 mod audio;
 mod builder;
+mod direct_link;
 mod external_interface;
 mod input;
 mod log_adapter;

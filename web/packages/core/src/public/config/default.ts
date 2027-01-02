@@ -54,6 +54,7 @@ export const DEFAULT_CONFIG: Required<BaseLoadOptions> = {
     openInNewTab: null,
     socketProxy: [],
     datagramProxy: null,
+    datagramIceServers: [],
     serverSocketProxy: null,
     fontSources: [],
     defaultFonts: {},

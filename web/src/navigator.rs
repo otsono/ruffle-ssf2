@@ -62,6 +62,7 @@ pub struct WebNavigatorBackend {
     open_url_mode: OpenUrlMode,
     socket_proxies: Vec<SocketProxy>,
     datagram_proxy: Option<String>,
+    datagram_ice_servers: Vec<String>,
     server_socket_proxy: Option<String>,
     credential_allow_list: Vec<String>,
     player: Weak<Mutex<Player>>,
@@ -79,6 +80,7 @@ impl WebNavigatorBackend {
         open_url_mode: OpenUrlMode,
         socket_proxies: Vec<SocketProxy>,
         datagram_proxy: Option<String>,
+        datagram_ice_servers: Vec<String>,
         server_socket_proxy: Option<String>,
         credential_allow_list: Vec<String>,
     ) -> Self {
@@ -125,6 +127,7 @@ impl WebNavigatorBackend {
             open_url_mode,
             socket_proxies,
             datagram_proxy,
+            datagram_ice_servers,
             server_socket_proxy,
             credential_allow_list,
             player: Weak::new(),
@@ -515,7 +518,12 @@ impl NavigatorBackend for WebNavigatorBackend {
             return;
         };
         spawn_local(net_proxy::open_datagram_socket(
-            url, host, port, outgoing, events,
+            url,
+            host,
+            port,
+            self.datagram_ice_servers.clone(),
+            outgoing,
+            events,
         ));
     }
 
@@ -535,7 +543,12 @@ impl NavigatorBackend for WebNavigatorBackend {
             return None;
         };
         spawn_local(net_proxy::bind_datagram_socket(
-            url, address, handle, outgoing, sender,
+            url,
+            address,
+            handle,
+            self.datagram_ice_servers.clone(),
+            outgoing,
+            sender,
         ));
         // NOTE: The proxy binds the socket asynchronously, and reports the
         // bound address later.

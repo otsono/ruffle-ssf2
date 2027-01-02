@@ -764,6 +764,26 @@ export interface BaseLoadOptions {
     datagramProxy?: string | null;
 
     /**
+     * The URLs of the STUN servers for direct links between datagram
+     * sockets, like `stun:stun.example.com:3478`. TURN servers are not
+     * supported.
+     *
+     * A direct link connects two players with WebRTC, and their datagrams to
+     * each other stop going through the proxy. Without a STUN server, that
+     * mostly works only between players on the same network. A direct link
+     * shows each player the other's address.
+     *
+     * For an AIR DatagramSocket, Ruffle only sets up a direct link when the
+     * datagram proxy allows it and both sockets are on that proxy. For an
+     * `rtmfp://` connection, the players set it up themselves: it does not
+     * depend on the proxy or its settings, and is set up with any peer that
+     * asks for one, also when this list is empty.
+     *
+     * @default []
+     */
+    datagramIceServers?: Array<string>;
+
+    /**
      * The URL of a WebSocket proxy for listening TCP sockets, like the
      * `/listen` route of Ruffle's `ruffle_net_proxy`.
      *
